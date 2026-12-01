@@ -83,6 +83,7 @@ public sealed partial class PackageConsumerTests
         var consumerDirectory = Directory.CreateDirectory(Path.Combine(temporaryDirectory.Path, "worker")).FullName;
         var configuration = GetBuildConfiguration();
         var repositoryRoot = FindRepositoryRoot();
+        File.Copy(Path.Combine(repositoryRoot, "global.json"), Path.Combine(temporaryDirectory.Path, "global.json"));
         var expectedVersion = ResolvePackageVersion();
         var projectPath = Path.Combine(consumerDirectory, "Clc.Configuration.Worker.csproj");
         var template = Path.Combine(repositoryRoot, "samples", "Clc.Configuration.Worker");
