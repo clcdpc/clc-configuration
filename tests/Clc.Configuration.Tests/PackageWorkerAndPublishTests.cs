@@ -219,5 +219,41 @@ public sealed partial class PackageConsumerTests
         await Publish("explicit-off", "false");
         Assert.Equal(sentinel, File.ReadAllText(Path.Combine(publishRoot, "explicit-off", "application.json")));
         Assert.Equal(sentinel, File.ReadAllText(Path.Combine(fixtureDirectory, "application.json")));
+
+        publishRoot = Path.Combine(temporaryDirectory.Path, "single-file");
+        project.Root.Add(XElement.Parse("""
+            <PropertyGroup>
+              <PublishSingleFile>true</PublishSingleFile>
+              <UseCurrentRuntimeIdentifier>true</UseCurrentRuntimeIdentifier>
+              <SelfContained>false</SelfContained>
+              <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+            </PropertyGroup>
+            """));
+        project.Root.Add(XElement.Parse("""
+            <ItemGroup>
+              <Content Update="Fixtures/**/*" ExcludeFromSingleFile="false" />
+            </ItemGroup>
+            """));
+        project.Save(projectPath);
+        File.WriteAllText(Path.Combine(fixtureDirectory, "example.json"), """{"Example":"BUNDLED_EXAMPLE"}""");
+        await RunDotnetAsync(consumerDirectory,
+            ["restore", projectPath, "--configfile", sources, "--packages", packageCache], packageCache);
+
+        var executable = OperatingSystem.IsWindows() ? "Clc.Configuration.Worker.exe" : "Clc.Configuration.Worker";
+        foreach (var forbidden in new[] { "root", "renamed-output", "renamed-source" })
+        {
+            var result = await Publish(forbidden, null, expectedExitCode: 1);
+            Assert.Contains("CLC_CONFIG001", result.StandardOutput + result.StandardError);
+            Assert.False(File.Exists(Path.Combine(publishRoot, forbidden, executable)));
+        }
+
+        await Publish("excluded", null);
+        var bundle = File.ReadAllBytes(Path.Combine(publishRoot, "excluded", executable));
+        Assert.True(bundle.AsSpan().IndexOf("BUNDLED_EXAMPLE"u8) >= 0);
+        Assert.Equal(-1, bundle.AsSpan().IndexOf("HARMLESS_SENTINEL"u8));
+
+        await Publish("explicit-off", "false");
+        bundle = File.ReadAllBytes(Path.Combine(publishRoot, "explicit-off", executable));
+        Assert.True(bundle.AsSpan().IndexOf("HARMLESS_SENTINEL"u8) >= 0);
     }
 }

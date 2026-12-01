@@ -68,7 +68,7 @@ jobs:
         env:
           NUGET_PACKAGES: ${{ runner.temp }}/nuget-packages
           PACKAGE_VERSION: ${{ steps.version.outputs.package_version }}
-        run: dotnet restore Clc.Configuration.slnx -p:Version="$PACKAGE_VERSION" -p:PackageVersion="$PACKAGE_VERSION"
+        run: dotnet restore Clc.Configuration.slnx --locked-mode -p:Version="$PACKAGE_VERSION" -p:PackageVersion="$PACKAGE_VERSION"
 
       - name: Build
         env:
@@ -117,7 +117,7 @@ jobs:
         env:
           NUGET_PACKAGES: ${{ runner.temp }}/nuget-packages
           PACKAGE_VERSION: ${{ steps.version.outputs.package_version }}
-        run: dotnet restore "$PACKAGE_PROJECT" -p:Version="$PACKAGE_VERSION" -p:PackageVersion="$PACKAGE_VERSION"
+        run: dotnet restore "$PACKAGE_PROJECT" --locked-mode -p:Version="$PACKAGE_VERSION" -p:PackageVersion="$PACKAGE_VERSION"
 
       - name: Pack
         env:

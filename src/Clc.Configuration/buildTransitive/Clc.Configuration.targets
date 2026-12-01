@@ -4,7 +4,7 @@
     <ClcConfigurationValidatePublish Condition="'$(ClcConfigurationValidatePublish)' == ''">true</ClcConfigurationValidatePublish>
   </PropertyGroup>
   <Target Name="ClcConfigurationValidatePublish"
-          AfterTargets="ComputeFilesToPublish"
+          AfterTargets="ComputeResolvedFilesToPublishList"
           Condition="'$(ClcConfigurationValidatePublish)' != 'false'">
     <ItemGroup>
       <_ClcOperationalConfiguration Remove="@(_ClcOperationalConfiguration)" />

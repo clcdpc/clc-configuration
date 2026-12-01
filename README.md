@@ -257,7 +257,7 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
 
 ## Publish guard
 
-The NuGet package includes a **default-enabled** MSBuild publish guard, imported transitively. `dotnet publish` fails with `CLC_CONFIG001` if an SDK-resolved publish item has the filename `application.json`, case-insensitively, at any directory depth. Both source and destination names are checked, so linking or renaming an operational file does not bypass the guard. The guard fails before files are copied rather than silently excluding them; ordinary builds are unaffected.
+The NuGet package includes a **default-enabled** MSBuild publish guard, imported transitively. `dotnet publish` fails with `CLC_CONFIG001` if an SDK-resolved publish item has the filename `application.json`, case-insensitively, at any directory depth. Both source and destination names are checked, so linking or renaming an operational file does not bypass the guard. The guard runs before the SDK copies files or embeds them in a single-file executable. Ordinary builds are unaffected.
 
 Exclude operational files in the consuming project, for example:
 
