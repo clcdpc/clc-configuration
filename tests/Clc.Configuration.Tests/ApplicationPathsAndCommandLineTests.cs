@@ -39,6 +39,21 @@ public sealed class ApplicationPathsAndCommandLineTests
     }
 
     [Fact]
+    public void PortableNamesAllowUpTo255Utf8Bytes()
+    {
+        var multibyte = new string('é', 125) + "😀"; // 254 UTF-8 bytes.
+        foreach (var name in new[] { new string('a', 255), multibyte, multibyte + "a" })
+        {
+            Assert.Equal(name, ClcApplicationPaths.Resolve(name).ApplicationDirectoryName);
+        }
+        foreach (var name in new[] { new string('a', 256), multibyte + "é", "\uD800", "\uDC00" })
+        {
+            var error = Assert.Throws<ArgumentException>(() => ClcApplicationPaths.Resolve(name));
+            Assert.Equal("applicationDirectoryName", error.ParamName);
+        }
+    }
+
+    [Fact]
     public void PublicResolverRejectsNullName()
     {
         Assert.Throws<ArgumentNullException>(() => ClcApplicationPaths.Resolve(null!));
@@ -117,6 +132,7 @@ public sealed class ApplicationPathsAndCommandLineTests
     [InlineData("../SECRET")]
     [InlineData("")]
     [InlineData(null)]
+    [MemberData(nameof(OversizedNames))]
     public void ResolutionFailureIsHandledWithoutExposingExceptionDetails(string? name)
     {
         using var output = new StringWriter();
@@ -128,4 +144,6 @@ public sealed class ApplicationPathsAndCommandLineTests
         Assert.Empty(output.ToString());
         Assert.Equal("Unable to resolve the application's CommonApplicationData directory." + Environment.NewLine, error.ToString());
     }
+
+    public static TheoryData<string> OversizedNames => new() { new string('é', 128) };
 }

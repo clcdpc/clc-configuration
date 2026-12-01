@@ -7,7 +7,7 @@ public static class ClcConfigurationTesting
 {
     /// <summary>
     /// Replaces a configuration builder's providers with isolated in-memory test settings while
-    /// retaining the hosting listener controls used by the normal configuration extension.
+    /// retaining the builder's original hosting listener defaults across replacements.
     /// </summary>
     /// <remarks>
     /// This method is intended for consumer test hosts, including callbacks passed to
@@ -72,6 +72,7 @@ public static class ClcConfigurationTesting
 /// <summary>A temporary configuration file that removes its isolated directory when disposed.</summary>
 public sealed class ClcConfigurationTestFile : IDisposable
 {
+    private readonly Lock _disposalLock = new();
     private string? _directory;
 
     internal ClcConfigurationTestFile(string directory, string filePath)
@@ -84,12 +85,15 @@ public sealed class ClcConfigurationTestFile : IDisposable
     public string FilePath { get; }
 
     /// <summary>Deletes the file and its unique temporary directory. Repeated calls are safe.</summary>
+    /// <remarks>If deletion fails, release any open files and call Dispose again to retry.</remarks>
     public void Dispose()
     {
-        var directory = Interlocked.Exchange(ref _directory, null);
-        if (directory is not null && Directory.Exists(directory))
+        lock (_disposalLock)
         {
-            Directory.Delete(directory, recursive: true);
+            if (_directory is null) { return; }
+            try { Directory.Delete(_directory, recursive: true); }
+            catch (DirectoryNotFoundException) when (!Directory.Exists(_directory)) { }
+            _directory = null;
         }
     }
 }

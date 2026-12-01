@@ -4,7 +4,8 @@ namespace Clc.Configuration;
 
 /// <summary>Loads application configuration from the CLC ProgramData convention.</summary>
 /// <remarks>Startup and bootstrap resolve the optional nested ClcConfiguration.ApplicationDirectoryName
-/// from appsettings.json in AppContext.BaseDirectory before accessing the operational configuration.</remarks>
+/// from appsettings.json in AppContext.BaseDirectory before accessing the operational configuration.
+/// Each replacement applies the new snapshot over the builder's original hosting listener defaults.</remarks>
 public static class ClcConfigurationBuilderExtensions
 {
     /// <summary>Returns the application paths recorded by successful configuration initialization on this builder.</summary>
@@ -28,7 +29,8 @@ public static class ClcConfigurationBuilderExtensions
     }
 
     /// <summary>
-    /// Opts into first-run template copying and REPLACE_ME detection before loading configuration.
+    /// Copies the first-run template to a temporary file, then moves the completed copy into place
+    /// without overwriting an existing file. Checks existing configuration for REPLACE_ME before loading.
     /// A newly created file always throws ConfigurationCreated so it can be reviewed before startup.
     /// </summary>
     /// <typeparam name="TBuilder">The concrete application builder type.</typeparam>

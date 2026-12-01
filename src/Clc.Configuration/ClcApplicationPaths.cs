@@ -1,8 +1,11 @@
+using System.Text;
+
 namespace Clc.Configuration;
 
 /// <summary>The conventional application data and configuration paths on this machine.</summary>
 public sealed class ClcApplicationPaths
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static readonly HashSet<string> WindowsReservedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"
@@ -28,7 +31,7 @@ public sealed class ClcApplicationPaths
     public string ConfigurationFilePath { get; }
 
     /// <summary>Resolves absolute paths without reading configuration or creating files or directories.</summary>
-    /// <param name="applicationDirectoryName">One portable directory name beneath OS CommonApplicationData.</param>
+    /// <param name="applicationDirectoryName">One portable Unicode directory name of at most 255 UTF-8 bytes beneath OS CommonApplicationData.</param>
     /// <remarks>Resolution does not check existence, access permissions, or deployment readiness.</remarks>
     public static ClcApplicationPaths Resolve(string applicationDirectoryName)
     {
@@ -58,6 +61,18 @@ public sealed class ClcApplicationPaths
     internal static void ValidateApplicationDirectoryName(string applicationDirectoryName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(applicationDirectoryName);
+
+        try
+        {
+            if (StrictUtf8.GetByteCount(applicationDirectoryName) > 255)
+            {
+                throw new ArgumentException("The application directory name exceeds 255 UTF-8 bytes.", nameof(applicationDirectoryName));
+            }
+        }
+        catch (EncoderFallbackException)
+        {
+            throw new ArgumentException("The application directory name must contain valid Unicode.", nameof(applicationDirectoryName));
+        }
 
         var extensionSeparator = applicationDirectoryName.IndexOf('.');
         var deviceName = extensionSeparator >= 0

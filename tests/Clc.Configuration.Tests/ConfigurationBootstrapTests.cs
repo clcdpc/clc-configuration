@@ -1,4 +1,5 @@
 using System.Text;
+using Clc.Configuration.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -7,6 +8,55 @@ namespace Clc.Configuration.Tests;
 
 public sealed class ConfigurationBootstrapTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FileAndTestReplacementsShareOnlyTheOriginalListenerDefaults(bool web)
+    {
+        using var fixture = new BootstrapFixture();
+        var builder = fixture.CreateBuilder(web);
+        builder.Configuration.Sources.Clear();
+        fixture.WriteConfiguration("invalid");
+        Assert.Throws<ClcConfigurationException>(() => fixture.Load(builder));
+
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["urls"] = "http://original.test", ["http_ports"] = "7100", ["preferHostingUrls"] = ""
+        });
+        fixture.WriteConfiguration("""
+            {"urls":"http://first.test","http_ports":"7101","https_ports":"7443","preferHostingUrls":"true"}
+            """);
+        fixture.Load(builder);
+        Assert.Equal("http://first.test", builder.Configuration["urls"]);
+        Assert.Equal("7101", builder.Configuration["http_ports"]);
+        Assert.Equal("7443", builder.Configuration["https_ports"]);
+        Assert.Equal("true", builder.Configuration["preferHostingUrls"]);
+
+        fixture.WriteConfiguration("""{"urls":null,"http_ports":"","https_ports":"8443"}""");
+        var paths = fixture.Load(builder, bootstrap: false);
+        Assert.Null(builder.Configuration["urls"]);
+        Assert.Equal("", builder.Configuration["http_ports"]);
+        Assert.Equal("8443", builder.Configuration["https_ports"]);
+        Assert.Equal("", builder.Configuration["preferHostingUrls"]);
+
+        builder.Configuration.AddClcConfigurationForTesting(new Dictionary<string, string?>
+        {
+            ["urls"] = "", ["http_ports"] = null, ["preferHostingUrls"] = "false"
+        });
+        Assert.Equal("", builder.Configuration["urls"]);
+        Assert.Null(builder.Configuration["http_ports"]);
+        Assert.Null(builder.Configuration["https_ports"]);
+        Assert.Equal("false", builder.Configuration["preferHostingUrls"]);
+        Assert.Same(paths, builder.GetClcApplicationPaths());
+
+        fixture.WriteConfiguration("{}");
+        fixture.Load(builder, bootstrap: false);
+        Assert.Equal("http://original.test", builder.Configuration["urls"]);
+        Assert.Equal("7100", builder.Configuration["http_ports"]);
+        Assert.Null(builder.Configuration["https_ports"]);
+        Assert.Equal("", builder.Configuration["preferHostingUrls"]);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -159,6 +209,63 @@ public sealed class ConfigurationBootstrapTests
         var error = Assert.Throws<ClcConfigurationException>(() => fixture.Load(fixture.CreateBuilder()));
         Assert.Equal(ClcConfigurationErrorReason.ConfigurationCreated, error.Reason);
         Assert.Equal("{}", File.ReadAllText(fixture.ConfigurationPath));
+    }
+
+    [Fact]
+    public void BootstrapPublishesExactExampleBytesAlongsideAStaleTempFile()
+    {
+        using var fixture = new BootstrapFixture();
+        var directory = Directory.CreateDirectory(Path.GetDirectoryName(fixture.ConfigurationPath)!);
+        var stale = Path.Combine(directory.FullName, Path.GetRandomFileName());
+        File.WriteAllText(stale, "interrupted");
+        Directory.CreateDirectory(Path.GetDirectoryName(fixture.ExamplePath)!);
+        byte[] example = [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes("{\r\n}\r\n")];
+        File.WriteAllBytes(fixture.ExamplePath, example);
+
+        var error = Assert.Throws<ClcConfigurationException>(() => fixture.Load(fixture.CreateBuilder()));
+
+        Assert.Equal(ClcConfigurationErrorReason.ConfigurationCreated, error.Reason);
+        Assert.Equal(example, File.ReadAllBytes(fixture.ConfigurationPath));
+        Assert.Equal("interrupted", File.ReadAllText(stale));
+        Assert.Equal(2, directory.GetFiles().Length);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BootstrapCleansUpPartialCopiesAndPreservesACompetingDestination(bool competingFile)
+    {
+        using var fixture = new BootstrapFixture();
+        var path = fixture.ConfigurationPath;
+        using var source = new TestCopyStream(destination =>
+        {
+            destination.Write("partial"u8);
+            Assert.False(File.Exists(path));
+            if (!competingFile) { throw new IOException("SECRET copy failure"); }
+            File.WriteAllText(path, "winner");
+        });
+
+        var error = Assert.Throws<ClcConfigurationException>(() => ConfigurationBootstrap.CopyConfiguration(source, path));
+
+        Assert.Equal(ClcConfigurationErrorReason.BootstrapFailed, error.Reason);
+        Assert.Equal(path, error.FilePath);
+        Assert.Null(error.InnerException);
+        Assert.DoesNotContain("SECRET", error.ToString());
+        var files = Directory.GetFiles(Path.GetDirectoryName(path)!);
+        if (competingFile)
+        {
+            Assert.Equal(path, Assert.Single(files));
+            Assert.Equal("winner", File.ReadAllText(path));
+        }
+        else
+        {
+            Assert.Empty(files);
+        }
+    }
+
+    private sealed class TestCopyStream(Action<Stream> copy) : MemoryStream
+    {
+        public override void CopyTo(Stream destination, int bufferSize) => copy(destination);
     }
 
     [Theory]
@@ -387,6 +494,7 @@ public sealed class ConfigurationBootstrapTests
     [InlineData("\"CON.txt\"")]
     [InlineData("\"SECRET \"")]
     [InlineData("\"SECRET\\uDC00\"")]
+    [MemberData(nameof(OversizedOverride))]
     public void InvalidOverrideCannotFallBackToPreviouslyLoadedDefault(string value)
     {
         using var fixture = new BootstrapFixture();
@@ -406,6 +514,8 @@ public sealed class ConfigurationBootstrapTests
             Assert.Equal("original", builder.Configuration["Value"]);
         }
     }
+
+    public static TheoryData<string> OversizedOverride => new() { "\"" + new string('é', 128) + "\"" };
 
     [Theory]
     [InlineData("""{"ClcConfiguration":null}""")]
