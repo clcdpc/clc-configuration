@@ -2,18 +2,30 @@
   <!-- Enabled for consumers by default; only an explicit false opts out. -->
   <PropertyGroup>
     <ClcConfigurationValidatePublish Condition="'$(ClcConfigurationValidatePublish)' == ''">true</ClcConfigurationValidatePublish>
+    <_ClcOperationalNamePattern>(?i)(^|[\\/])application\.json$</_ClcOperationalNamePattern>
+    <_ClcPublishError>Operational application.json must remain outside publish output. Set CopyToPublishDirectory=Never or remove the publish item. Forbidden output:</_ClcPublishError>
   </PropertyGroup>
   <Target Name="ClcConfigurationValidatePublish"
-          AfterTargets="ComputeResolvedFilesToPublishList"
-          Condition="'$(ClcConfigurationValidatePublish)' != 'false'">
+          BeforeTargets="_ComputeFilesToBundle"
+          Condition="'$(PublishSingleFile)' == 'true' And '$(ClcConfigurationValidatePublish)' != 'false'">
     <ItemGroup>
       <_ClcOperationalConfiguration Remove="@(_ClcOperationalConfiguration)" />
       <!-- Check source and output names: linking or renaming must not hide application.json. -->
       <_ClcOperationalConfiguration Include="@(ResolvedFileToPublish)"
-        Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.Identity)', '(?i)(^|[\\/])application\.json$')) Or $([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '(?i)(^|[\\/])application\.json$'))" />
+        Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.Identity)', '$(_ClcOperationalNamePattern)')) Or $([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '$(_ClcOperationalNamePattern)'))" />
     </ItemGroup>
     <Error Condition="'@(_ClcOperationalConfiguration)' != ''"
            Code="CLC_CONFIG001"
-           Text="Operational application.json must remain outside publish output. Set CopyToPublishDirectory=Never or remove the publish item. Forbidden output: @(_ClcOperationalConfiguration->'%(RelativePath)', ', ')." />
+           Text="$(_ClcPublishError) @(_ClcOperationalConfiguration->'%(RelativePath)', ', ')." />
+  </Target>
+  <!-- A separate target is needed because MSBuild executes each target only once per publish. -->
+  <Target Name="ClcConfigurationValidatePublishCopy"
+          BeforeTargets="_ComputeResolvedFilesToPublishTypes"
+          Condition="'$(ClcConfigurationValidatePublish)' != 'false'">
+    <Error Condition="'%(ResolvedFileToPublish.CopyToPublishDirectory)' != 'Never' And
+                      ($([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.Identity)', '$(_ClcOperationalNamePattern)')) Or
+                       $([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '$(_ClcOperationalNamePattern)')))"
+           Code="CLC_CONFIG001"
+           Text="$(_ClcPublishError) %(ResolvedFileToPublish.RelativePath)." />
   </Target>
 </Project>
