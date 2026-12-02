@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Hosting;
@@ -10,6 +11,7 @@ internal static class ExternalConfigurationLoader
 {
     internal const int MaximumConfigurationBytes = 4 * 1024 * 1024;
     private const int MaximumJsonDepth = 32;
+    private static readonly ConditionalWeakTable<IConfigurationBuilder, Dictionary<string, string?>> OriginalHostSettings = new();
 
     private static readonly string[] PreservedHostKeys =
     [
@@ -46,13 +48,16 @@ internal static class ExternalConfigurationLoader
         IReadOnlyDictionary<string, string?> configuration)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        var preservedHostSettings = CaptureHostSettings(builder);
+        var hasOriginalSettings = OriginalHostSettings.TryGetValue(builder, out var originalSettings);
+        originalSettings ??= CaptureHostSettings(builder);
 
-        // The external configuration is authoritative. Hosting listener controls retain
-        // their prior lower-precedence values unless the external configuration sets them.
         builder.Sources.Clear();
-        builder.AddInMemoryCollection(preservedHostSettings);
+        builder.AddInMemoryCollection(originalSettings);
         builder.AddInMemoryCollection(configuration);
+        if (!hasOriginalSettings)
+        {
+            OriginalHostSettings.Add(builder, originalSettings);
+        }
     }
 
     private static string ValidateAndNormalizeFilePath(string path)

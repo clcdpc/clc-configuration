@@ -36,7 +36,7 @@ public static class Program
 }
 ```
 
-The default application directory name belongs in `Program.cs` so the deployment convention is visible alongside startup. It must be one portable directory name. Absolute paths, path separators, traversal names, invalid filename characters, and Windows reserved device names (including names followed by extensions) are rejected.
+The default application directory name belongs in `Program.cs` so the deployment convention is visible alongside startup. It must be one portable directory name containing valid Unicode and measuring at most 255 bytes in UTF-8. Absolute paths, path separators, traversal names, invalid filename characters, and Windows reserved device names (including names followed by extensions) are rejected.
 
 ## Optional deployment-specific directory name
 
@@ -115,7 +115,7 @@ builder.AddClcConfigurationWithBootstrap(ApplicationDirectoryName);
 // builder.AddClcConfigurationWithBootstrap(ApplicationDirectoryName, "templates/example.json");
 ```
 
-If the effective deployment's `Config/application.json` does not exist, the helper copies `<ContentRootPath>/config/example.json` to it, creating the application's ProgramData directory and `Config` directory as needed. Paths are not relative to the current working directory unless that is the host's content root. An existing operational file is never overwritten, merged, or dependent on the example remaining available.
+If the effective deployment's `Config/application.json` does not exist, the helper creates the directory as needed and copies `<ContentRootPath>/config/example.json` byte for byte to a unique temporary file in `Config`. It closes the copy before publishing it at the final path without overwriting. On Unix this step requires a filesystem that supports hard links. An interruption during copying can leave a temporary file. The next attempt uses a fresh name. An existing operational file can be loaded independently of the example.
 
 A successful copy **always throws `ClcConfigurationException` with `Reason == ConfigurationCreated`** to stop startup, even if the example has no placeholders. Edit the created file with deployment values, review its permissions, then restart. On subsequent calls, the helper rejects any literal, case-sensitive `REPLACE_ME` substring in the decoded file text, including comments, keys, and connection strings, with `Reason == UnreplacedPlaceholder`. This is a simple marker check, not application-specific validation or secret detection. The existing `AddClcConfiguration` and hostless reader do not enable it.
 
@@ -161,6 +161,8 @@ The selected ProgramData `application.json` is read once during initialization a
 - `http_ports`
 - `https_ports`
 - `PreferHostingUrls`
+
+The first successful replacement captures these defaults for that configuration builder. On every subsequent file or in-memory test replacement, an omitted listener key falls back to its original value, or is absent if the host supplied none. An explicit null or empty value in the new settings overrides a default.
 
 Keep application settings, including `AllowedHosts` and any `Kestrel` endpoint settings the application needs, in the external file or configure them directly in code. The library does not add middleware, bind options, or validate application-specific rules.
 
@@ -224,6 +226,8 @@ using var fixture = ClcConfigurationTesting.CreateJsonFile("""
     """);
 var configuration = ClcConfigurationReader.LoadFromFile("clc-ssrs-web", fixture.FilePath);
 ```
+
+Disposing the fixture removes its temporary directory. If an open file prevents deletion, close it and call `Dispose()` again. Concurrent and repeated disposal calls are safe.
 
 For a consumer app with shared startup composition, override the factory's host builder. Use the app's real executable entry point as `TEntryPoint`; the factory supplies its own host builder and does not invoke production `Program`:
 

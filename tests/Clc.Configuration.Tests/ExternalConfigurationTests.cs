@@ -447,6 +447,53 @@ public sealed class ExternalConfigurationTests
     }
 
     [Fact]
+    public void RepeatedTestReplacementsUseEachBuildersOwnDefaults()
+    {
+        var first = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["urls"] = "first" });
+        var second = new ConfigurationBuilder();
+        var settings = new Dictionary<string, string?> { ["urls"] = "override" };
+        first.AddClcConfigurationForTesting(settings);
+        second.AddClcConfigurationForTesting(settings);
+        settings.Clear();
+        first.AddClcConfigurationForTesting(settings);
+        second.AddClcConfigurationForTesting(settings);
+
+        using var firstResult = (ConfigurationRoot)first.Build();
+        using var secondResult = (ConfigurationRoot)second.Build();
+        Assert.Equal("first", firstResult["urls"]);
+        Assert.Null(secondResult["urls"]);
+    }
+
+    [Fact]
+    public void FixtureDisposalToleratesAnAlreadyRemovedDirectory()
+    {
+        using var fixture = ClcConfigurationTesting.CreateJsonFile("{}");
+        Directory.Delete(Path.GetDirectoryName(fixture.FilePath)!, recursive: true);
+        fixture.Dispose();
+    }
+
+    [Fact]
+    public void FixtureDisposalCanBeCalledConcurrentlyAndRepeatedly()
+    {
+        using var fixture = ClcConfigurationTesting.CreateJsonFile("{}");
+        Parallel.Invoke(fixture.Dispose, fixture.Dispose, fixture.Dispose);
+        Assert.False(Directory.Exists(Path.GetDirectoryName(fixture.FilePath)));
+    }
+
+    [Fact]
+    public void FixtureDisposalCanRetryAfterAWindowsSharingViolation()
+    {
+        if (!OperatingSystem.IsWindows()) { return; }
+        using var fixture = ClcConfigurationTesting.CreateJsonFile("{}");
+        using (File.OpenRead(fixture.FilePath))
+        {
+            Assert.ThrowsAny<IOException>(fixture.Dispose);
+        }
+        fixture.Dispose();
+        Assert.False(Directory.Exists(Path.GetDirectoryName(fixture.FilePath)));
+    }
+
+    [Fact]
     public void StructuredJsonErrorIncludesOnlySafePathAndNumericLocation()
     {
         using var temporaryDirectory = new TemporaryDirectory();

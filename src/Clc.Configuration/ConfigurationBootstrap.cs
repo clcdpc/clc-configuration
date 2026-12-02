@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Hosting;
 
 namespace Clc.Configuration;
@@ -59,28 +60,52 @@ internal static class ConfigurationBootstrap
 
         using (source)
         {
-            var created = false;
-            try
+            CopyConfiguration(source, configurationPath);
+        }
+    }
+
+    internal static void CopyConfiguration(Stream source, string configurationPath)
+    {
+        var directory = Path.GetDirectoryName(configurationPath)!;
+        string? ownedTempPath = null;
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var tempPath = Path.Combine(directory, Path.GetRandomFileName());
+            using (var destination = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(configurationPath)!);
-                // CreateNew enforces no overwrite, including an existing file that File.Exists missed.
-                using var destination = new FileStream(configurationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                created = true;
+                ownedTempPath = tempPath;
                 source.CopyTo(destination);
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                if (created)
-                {
-                    // Best-effort cleanup of our incomplete copy; never remove a pre-existing file.
-                    try { File.Delete(configurationPath); }
-                    catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException) { }
-                }
 
+            if (OperatingSystem.IsWindows())
+            {
+                File.Move(tempPath, configurationPath, overwrite: false);
+                ownedTempPath = null;
+            }
+            // On Unix, File.Move can check existence and then rename over a racing writer.
+            // link publishes the completed file only if the name is free. Finally unlinks our temp name.
+            else if (Link(tempPath, configurationPath) != 0)
+            {
                 throw Error(ClcConfigurationErrorReason.BootstrapFailed, configurationPath);
             }
         }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw Error(ClcConfigurationErrorReason.BootstrapFailed, configurationPath);
+        }
+        finally
+        {
+            if (ownedTempPath is not null)
+            {
+                try { File.Delete(ownedTempPath); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
+
+    [DllImport("libc", EntryPoint = "link", CharSet = CharSet.Ansi, ExactSpelling = true)]
+    private static extern int Link(string existingPath, string newPath);
 
     private static ClcConfigurationException Error(ClcConfigurationErrorReason reason, string path) =>
         new(reason, path, null, null);
