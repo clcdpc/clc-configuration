@@ -83,6 +83,7 @@ public sealed partial class PackageConsumerTests
         var consumerDirectory = Directory.CreateDirectory(Path.Combine(temporaryDirectory.Path, "worker")).FullName;
         var configuration = GetBuildConfiguration();
         var repositoryRoot = FindRepositoryRoot();
+        File.Copy(Path.Combine(repositoryRoot, "global.json"), Path.Combine(temporaryDirectory.Path, "global.json"));
         var expectedVersion = ResolvePackageVersion();
         var projectPath = Path.Combine(consumerDirectory, "Clc.Configuration.Worker.csproj");
         var template = Path.Combine(repositoryRoot, "samples", "Clc.Configuration.Worker");
@@ -116,7 +117,7 @@ public sealed partial class PackageConsumerTests
         Assert.Single(runtimes.StandardOutput.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
 
         var publishRoot = Path.Combine(temporaryDirectory.Path, "publish");
-        async Task<ProcessResult> Publish(string name, string? enabled, int expectedExitCode = 0)
+        async Task<ProcessResult> Publish(string name, string? enabled, int expectedExitCode = 0, string? lateItemBefore = null)
         {
             var arguments = new List<string>
             {
@@ -124,6 +125,7 @@ public sealed partial class PackageConsumerTests
                 "--output", Path.Combine(publishRoot, name), $"-p:GuardCase={name}"
             };
             if (enabled is not null) { arguments.Add($"-p:ClcConfigurationValidatePublish={enabled}"); }
+            if (lateItemBefore is not null) { arguments.Add($"-p:LateItemBefore={lateItemBefore}"); }
             return await RunDotnetAsync(consumerDirectory, arguments, packageCache, expectedExitCode);
         }
 
@@ -193,8 +195,24 @@ public sealed partial class PackageConsumerTests
                        Condition="'$(GuardCase)' == 'excluded'" />
             </ItemGroup>
             """));
+        project.Root.Add(XElement.Parse("""
+            <Target Name="AddLatePublishItem" BeforeTargets="$(LateItemBefore)" Condition="'$(LateItemBefore)' != ''">
+              <ItemGroup>
+                <ResolvedFileToPublish Include="Fixtures/application.json" RelativePath="config/application.json"
+                                       CopyToPublishDirectory="PreserveNewest" />
+              </ItemGroup>
+            </Target>
+            """));
         project.Save(projectPath);
 
+        async Task AssertLateFileRejected(string beforeTarget)
+        {
+            var result = await Publish(beforeTarget, null, expectedExitCode: 1, lateItemBefore: beforeTarget);
+            Assert.Contains("CLC_CONFIG001", result.StandardOutput + result.StandardError);
+            Assert.False(File.Exists(Path.Combine(publishRoot, beforeTarget, "config", "application.json")));
+        }
+
+        await AssertLateFileRejected("ComputeFilesToPublish");
         foreach (var allowed in new[] { "examples", "excluded" })
         {
             await Publish(allowed, "true");
@@ -219,5 +237,44 @@ public sealed partial class PackageConsumerTests
         await Publish("explicit-off", "false");
         Assert.Equal(sentinel, File.ReadAllText(Path.Combine(publishRoot, "explicit-off", "application.json")));
         Assert.Equal(sentinel, File.ReadAllText(Path.Combine(fixtureDirectory, "application.json")));
+
+        publishRoot = Path.Combine(temporaryDirectory.Path, "single-file");
+        project.Root.Add(XElement.Parse("""
+            <PropertyGroup>
+              <PublishSingleFile>true</PublishSingleFile>
+              <UseCurrentRuntimeIdentifier>true</UseCurrentRuntimeIdentifier>
+              <SelfContained>false</SelfContained>
+              <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+            </PropertyGroup>
+            """));
+        project.Root.Add(XElement.Parse("""
+            <ItemGroup>
+              <Content Update="Fixtures/**/*" ExcludeFromSingleFile="false" />
+            </ItemGroup>
+            """));
+        project.Save(projectPath);
+        File.WriteAllText(Path.Combine(fixtureDirectory, "example.json"), """{"Example":"BUNDLED_EXAMPLE"}""");
+        await RunDotnetAsync(consumerDirectory,
+            ["restore", projectPath, "--configfile", sources, "--packages", packageCache], packageCache);
+
+        var executable = OperatingSystem.IsWindows() ? "Clc.Configuration.Worker.exe" : "Clc.Configuration.Worker";
+        await AssertLateFileRejected("ComputeFilesToPublish");
+        await AssertLateFileRejected("GeneratePublishDependencyFile");
+        Assert.False(File.Exists(Path.Combine(publishRoot, "GeneratePublishDependencyFile", executable)));
+        foreach (var forbidden in new[] { "root", "renamed-output", "renamed-source" })
+        {
+            var result = await Publish(forbidden, null, expectedExitCode: 1);
+            Assert.Contains("CLC_CONFIG001", result.StandardOutput + result.StandardError);
+            Assert.False(File.Exists(Path.Combine(publishRoot, forbidden, executable)));
+        }
+
+        await Publish("excluded", null);
+        var bundle = File.ReadAllBytes(Path.Combine(publishRoot, "excluded", executable));
+        Assert.True(bundle.AsSpan().IndexOf("BUNDLED_EXAMPLE"u8) >= 0);
+        Assert.Equal(-1, bundle.AsSpan().IndexOf("HARMLESS_SENTINEL"u8));
+
+        await Publish("explicit-off", "false");
+        bundle = File.ReadAllBytes(Path.Combine(publishRoot, "explicit-off", executable));
+        Assert.True(bundle.AsSpan().IndexOf("HARMLESS_SENTINEL"u8) >= 0);
     }
 }
