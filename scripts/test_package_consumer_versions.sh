@@ -19,6 +19,7 @@ run_smoke_test() {
   env -u PACKAGE_VERSION \
     "CLC_CONFIGURATION_PACKAGE_SMOKE_EXPECTED_VERSION=$expected_version" \
     dotnet test "$test_project" \
+    -p:RestoreLockedMode=true \
     --configuration "$configuration" \
     --filter "$smoke_test" \
     --verbosity minimal \
@@ -35,6 +36,7 @@ env \
   "PACKAGE_VERSION=$ci_version" \
   "CLC_CONFIGURATION_PACKAGE_SMOKE_EXPECTED_VERSION=$ci_version" \
   dotnet test "$test_project" \
+  -p:RestoreLockedMode=true \
   --configuration "$configuration" \
   --filter "$smoke_test" \
   --verbosity minimal \
@@ -44,6 +46,7 @@ env \
 mismatched_package_version="${explicit_version}-different"
 printf 'Checking that disagreeing Version and PackageVersion properties fail explicitly.\n'
 if env -u PACKAGE_VERSION dotnet test "$test_project" \
+  -p:RestoreLockedMode=true \
   --configuration "$configuration" \
   --filter "$smoke_test" \
   --verbosity minimal \
