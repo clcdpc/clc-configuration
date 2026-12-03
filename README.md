@@ -273,7 +273,9 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
 
 ## Publish guard
 
-The NuGet package includes a **default-enabled** MSBuild publish guard, imported transitively. `dotnet publish` fails with `CLC_CONFIG001` if an SDK-resolved publish item has the filename `application.json` at any directory depth. The guard matches source and destination names case-insensitively using the invariant culture. It runs before the SDK copies files or embeds them in a single-file executable. Ordinary builds are unaffected.
+The NuGet package includes a **default-enabled** MSBuild publish guard, imported transitively. It checks ordinary publish items, files shipped beside a single-file executable, static web assets from the app and its references, and files staged by Web publish profiles. For a single-file publish, it checks the inputs both before and after pre-bundle processing.
+
+A source or destination filename of `application.json` at any depth fails publication with `CLC_CONFIG001` before the SDK copies or bundles that file. Matching is case-insensitive and culture-invariant. It accounts for filename normalization by Windows and Web folder publish profiles. Ordinary builds are unaffected.
 
 Exclude operational files in the consuming project, for example:
 
@@ -293,7 +295,7 @@ A project with a deliberate exception can explicitly opt out:
 </PropertyGroup>
 ```
 
-Only `false` disables the guard. It checks the SDK publish item list, not JSON contents, arbitrary secret files, or files copied by custom deployment steps. Use a clean publish destination: it does not remove or inspect stale files from earlier publishes. Certificate policy, deployment validation, and operational provisioning remain outside this guard.
+Only `false` disables the guard. It checks filenames in the standard SDK publish pipeline. Contents, secrets under other names, and custom copy or deployment steps are outside its scope. Use a clean publish destination to avoid shipping stale files from earlier publishes.
 
 ## Side-by-side deployment acceptance
 

@@ -21,5 +21,7 @@
     <None Include="../../README.md" Pack="true" PackagePath="\" />
     <None Include="../../LICENSE" Pack="true" PackagePath="\" />
     <None Update="buildTransitive/Clc.Configuration.targets" Pack="true" PackagePath="buildTransitive/Clc.Configuration.targets" />
+    <Compile Remove="buildTransitive/ClcPublishTasks.cs" />
+    <None Include="buildTransitive/ClcPublishTasks.cs" Pack="true" PackagePath="buildTransitive/ClcPublishTasks.cs" />
   </ItemGroup>
 </Project>
