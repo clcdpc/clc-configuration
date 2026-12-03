@@ -478,51 +478,61 @@ public sealed partial class PackageConsumerTests
             process.StartInfo.ArgumentList.Add(argument);
         }
 
-        Assert.True(process.Start(), "Could not start the dotnet process.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        var outputTask = process.StandardOutput.ReadToEndAsync(timeout.Token);
-        var errorTask = process.StandardError.ReadToEndAsync(timeout.Token);
-        Task captured = Task.WhenAll(outputTask, errorTask);
-        try
-        {
-            await process.WaitForExitAsync(timeout.Token);
-            await captured.WaitAsync(timeout.Token);
-        }
-        catch (Exception error)
-        {
-            try
-            {
-                if (!process.HasExited)
-                {
-                    try
-                    {
-                        process.Kill(entireProcessTree: true);
-                    }
-                    catch (InvalidOperationException) when (process.HasExited)
-                    {
-                        // The process exited between the check and termination.
-                    }
-                    await process.WaitForExitAsync();
-                }
-            }
-            finally
-            {
-                await captured.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            }
-
-            if (error is OperationCanceledException && timeout.IsCancellationRequested)
-            {
-                throw new TimeoutException("The package consumer process did not exit within three minutes.", error);
-            }
-
-            throw;
-        }
-
-        var result = new ProcessResult(process.ExitCode, await outputTask, await errorTask);
+        var result = await CapturePackageProcessAsync(process, expectedExitCode, timeout.Token);
         Assert.True(
             result.ExitCode == expectedExitCode,
             $"dotnet {string.Join(' ', arguments)} exited with {result.ExitCode}.{Environment.NewLine}{result.StandardOutput}{result.StandardError}");
         return result;
+    }
+
+    private static async Task<ProcessResult> CapturePackageProcessAsync(
+        Process process, int expectedExitCode, CancellationToken timeout)
+    {
+        PackageProcessHost.Wrap(process.StartInfo);
+        using var job = PackageProcessHost.CreateWindowsJob();
+        Assert.True(process.Start(), "Could not start the package process host.");
+        var outputTask = process.StandardOutput.ReadToEndAsync(timeout);
+        var errorTask = process.StandardError.ReadToEndAsync(timeout);
+        Task captured = Task.WhenAll(outputTask, errorTask);
+        var joinedJob = false;
+        var expectedExit = false;
+        try
+        {
+            if (job is not null)
+            {
+                PackageProcessHost.JoinWindowsJob(job, process.SafeHandle);
+                joinedJob = true;
+            }
+
+            // The launcher waits for this signal before starting the command.
+            timeout.ThrowIfCancellationRequested();
+            process.StandardInput.Write('1');
+            process.StandardInput.Close();
+
+            await process.WaitForExitAsync(timeout);
+            await captured.WaitAsync(timeout);
+            expectedExit = process.ExitCode == expectedExitCode;
+            return new ProcessResult(process.ExitCode, await outputTask, await errorTask);
+        }
+        catch (OperationCanceledException error) when (timeout.IsCancellationRequested)
+        {
+            throw new TimeoutException("The package command or its output did not finish before the timeout.", error);
+        }
+        finally
+        {
+            if (!expectedExit)
+            {
+                try
+                {
+                    await PackageProcessHost.StopAsync(process, joinedJob ? job : null);
+                }
+                finally
+                {
+                    await captured.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                }
+            }
+        }
     }
 
     private static string WritePackageSources(string directory, string packageFeed)
