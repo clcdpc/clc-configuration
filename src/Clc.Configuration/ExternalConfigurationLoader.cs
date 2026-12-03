@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Configuration.Json;
+using Microsoft.Extensions.Configuration.Memory;
 using Microsoft.Extensions.Logging;
 
 namespace Clc.Configuration;
@@ -28,12 +29,13 @@ internal static class ExternalConfigurationLoader
     internal static string ResolvePath(string applicationDirectoryName, string programDataRoot) =>
         ClcApplicationPaths.Resolve(applicationDirectoryName, programDataRoot).ConfigurationFilePath;
 
-    internal static void AddFromFile(IHostApplicationBuilder builder, string applicationDirectoryName, string path)
+    internal static void AddFromFile(IHostApplicationBuilder builder, string applicationDirectoryName, string path,
+        Action? recordPaths = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ClcApplicationPaths.ValidateApplicationDirectoryName(applicationDirectoryName);
         var configuration = ReadSnapshot(path);
-        ReplaceConfiguration(builder.Configuration, configuration);
+        ReplaceConfiguration(builder.Configuration, configuration, recordPaths);
     }
 
     internal static IConfiguration LoadFromFile(string applicationDirectoryName, string path)
@@ -45,18 +47,54 @@ internal static class ExternalConfigurationLoader
 
     internal static void ReplaceConfiguration(
         IConfigurationBuilder builder,
-        IReadOnlyDictionary<string, string?> configuration)
+        Dictionary<string, string?> configuration,
+        Action? recordPaths = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
         var hasOriginalSettings = OriginalHostSettings.TryGetValue(builder, out var originalSettings);
-        originalSettings ??= CaptureHostSettings(builder);
+        if (hasOriginalSettings && builder.Sources.Count > 1)
+        {
+            throw new InvalidOperationException("Remove additional configuration sources before repeating CLC initialization.");
+        }
 
-        builder.Sources.Clear();
-        builder.AddInMemoryCollection(originalSettings);
-        builder.AddInMemoryCollection(configuration);
+        originalSettings ??= CaptureHostSettings(builder);
+        foreach (var setting in originalSettings)
+        {
+            configuration.TryAdd(setting.Key, setting.Value);
+        }
+        var source = new MemoryConfigurationSource { InitialData = configuration };
         if (!hasOriginalSettings)
         {
             OriginalHostSettings.Add(builder, originalSettings);
+        }
+
+        if (builder.Sources.Count > 1)
+        {
+            try
+            {
+                builder.Sources.Clear();
+            }
+            catch (AggregateException) when (builder is ConfigurationManager && builder.Sources.Count == 0)
+            {
+                // Clear can notify before first installation. Finish even if that subscriber throws.
+                InstallSource();
+                throw;
+            }
+        }
+        InstallSource();
+
+        void InstallSource()
+        {
+            // ConfigurationManager publishes the provider and then notifies inside the list mutation.
+            recordPaths?.Invoke();
+            if (builder.Sources.Count == 0)
+            {
+                builder.Add(source);
+            }
+            else
+            {
+                builder.Sources[0] = source;
+            }
         }
     }
 
@@ -73,7 +111,7 @@ internal static class ExternalConfigurationLoader
 
     private static Dictionary<string, string?> CaptureHostSettings(IConfigurationBuilder builder)
     {
-        if (builder is IConfiguration currentConfiguration)
+        if (builder is IConfigurationRoot currentConfiguration)
         {
             return CaptureHostSettings(currentConfiguration);
         }
@@ -89,15 +127,18 @@ internal static class ExternalConfigurationLoader
         }
     }
 
-    private static Dictionary<string, string?> CaptureHostSettings(IConfiguration configuration)
+    private static Dictionary<string, string?> CaptureHostSettings(IConfigurationRoot configuration)
     {
         var settings = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var key in PreservedHostKeys)
         {
-            var value = configuration[key];
-            if (value is not null)
+            foreach (var provider in configuration.Providers.Reverse())
             {
-                settings[key] = value;
+                if (provider.TryGet(key, out var value))
+                {
+                    settings.Add(key, value);
+                    break;
+                }
             }
         }
 

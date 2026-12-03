@@ -11,7 +11,11 @@ public static class ClcConfigurationTesting
     /// </summary>
     /// <remarks>
     /// This method is intended for consumer test hosts, including callbacks passed to
-    /// <c>WebApplicationFactory.ConfigureWebHost</c>. It does not change process-wide state.
+    /// <c>WebApplicationFactory.ConfigureWebHost</c>. Each subsequent replacement on a host configuration
+    /// manager sends one reload notification after installing the complete settings. A subscriber exception
+    /// propagates with those settings committed. Existing host application paths are retained.
+    /// On an ordinary configuration builder, build a new root to read the replacement.
+    /// Remove extra configuration sources added after setup before repeating initialization.
     /// </remarks>
     public static IConfigurationBuilder AddClcConfigurationForTesting(
         this IConfigurationBuilder builder,

@@ -70,7 +70,7 @@ var paths = builder.GetClcApplicationPaths();
 
 Provide the application directory name once during configuration initialization. After `AddClcConfiguration` or `AddClcConfigurationWithBootstrap` succeeds, downstream libraries such as Clc.Logging can retrieve the established paths from that builder without independently resolving or defining the application identity. This also works with Generic Host builders.
 
-`GetClcApplicationPaths` does not load configuration or access the filesystem. Calling it before successful initialization throws an explicit `InvalidOperationException` explaining which initialization methods to call. Paths belong to that individual builder: a later successful initialization updates them, while a failed attempt (including bootstrap's `ConfigurationCreated` stop) preserves any previous successful paths.
+`GetClcApplicationPaths` returns the paths from that host builder's latest committed file snapshot without accessing the filesystem. Calling it before the first file snapshot is installed throws `InvalidOperationException`. A file or identity validation failure, or bootstrap's `ConfigurationCreated` stop, preserves the previous values and paths and sends no reload notification. An in-memory test replacement preserves any existing path registration.
 
 ## Generic Host and Windows workers
 
@@ -155,7 +155,7 @@ Use a known command-capable application version, not an older binary that may ig
 
 ## Provider behavior
 
-The selected ProgramData `application.json` is read once during initialization and parsed into an in-memory startup snapshot with no file watcher or reload. The snapshot preserves .NET JSON configuration lookup and binding semantics, including case-insensitive keys, arrays, empty objects, and explicit nulls. Its keys are authoritative. Existing application configuration providers are cleared, including `appsettings*.json`, environment variables, command-line application values, and providers previously added to the builder. Values for these hosting listener controls are retained from the builder as a lower-precedence source, so an `application.json` entry with the same key remains authoritative:
+Each startup initialization reads the selected ProgramData `application.json` once. The resulting in-memory snapshot preserves .NET JSON lookup and binding semantics, including case-insensitive keys, arrays, empty objects, and explicit nulls. It replaces ambient providers such as `appsettings*.json`, environment variables, and command-line arguments. The snapshot includes the builder's original defaults for four hosting listener controls.
 
 - `urls`
 - `http_ports`
@@ -163,6 +163,10 @@ The selected ProgramData `application.json` is read once during initialization a
 - `PreferHostingUrls`
 
 The first successful replacement captures these defaults for that configuration builder. On every subsequent file or in-memory test replacement, an omitted listener key falls back to its original value, or is absent if the host supplied none. An explicit null or empty value in the new settings overrides a default.
+
+Run the first initialization early, before subscribing to reloads or registering services that read configuration. When the host has several ambient sources, .NET can notify subscribers once while those sources are being cleared and again when the initial snapshot is installed.
+
+Each subsequent initialization replaces the complete snapshot and sends one host configuration reload notification. Subscribers can read the new values, listener settings, and recorded paths in that callback. If a subscriber throws, the exception propagates and the committed values and paths remain active. Remove any extra configuration sources added since setup before repeating initialization. Use these methods sequentially during startup. File changes take effect on restart.
 
 Keep application settings, including `AllowedHosts` and any `Kestrel` endpoint settings the application needs, in the external file or configure them directly in code. The library does not add middleware, bind options, or validate application-specific rules.
 

@@ -9,7 +9,8 @@ internal static class ConfigurationBootstrap
         IHostApplicationBuilder builder,
         string applicationDirectoryName,
         string configurationPath,
-        string? exampleConfigurationPath = null)
+        string? exampleConfigurationPath,
+        Action recordPaths)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ClcApplicationPaths.ValidateApplicationDirectoryName(applicationDirectoryName);
@@ -26,7 +27,7 @@ internal static class ConfigurationBootstrap
             throw Error(ClcConfigurationErrorReason.ConfigurationCreated, configurationPath);
         }
 
-        ExternalConfigurationLoader.ReplaceConfiguration(builder.Configuration, configuration);
+        ExternalConfigurationLoader.ReplaceConfiguration(builder.Configuration, configuration, recordPaths);
     }
 
     private static string ResolveExamplePath(string contentRootPath, string? exampleConfigurationPath)

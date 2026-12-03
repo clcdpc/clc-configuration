@@ -454,6 +454,7 @@ public sealed class ExternalConfigurationTests
         var settings = new Dictionary<string, string?> { ["urls"] = "override" };
         first.AddClcConfigurationForTesting(settings);
         second.AddClcConfigurationForTesting(settings);
+        using var original = (ConfigurationRoot)first.Build();
         settings.Clear();
         first.AddClcConfigurationForTesting(settings);
         second.AddClcConfigurationForTesting(settings);
@@ -462,6 +463,29 @@ public sealed class ExternalConfigurationTests
         using var secondResult = (ConfigurationRoot)second.Build();
         Assert.Equal("first", firstResult["urls"]);
         Assert.Null(secondResult["urls"]);
+        Assert.Equal("override", original["urls"]);
+    }
+
+    [Fact]
+    public void InMemoryReplacementsNotifyOnceAndRetainExplicitNullDefaults()
+    {
+        using var manager = new ConfigurationManager();
+        manager["http_ports"] = null;
+        manager.AddClcConfigurationForTesting(new Dictionary<string, string?> { ["http_ports"] = "8080" });
+        IConfigurationRoot root = manager;
+        var observed = new List<string?>();
+        using var subscription = Microsoft.Extensions.Primitives.ChangeToken.OnChange(root.GetReloadToken,
+            () => observed.Add(root["Required"]));
+
+        foreach (var value in new[] { "second", "third" })
+        {
+            manager.AddClcConfigurationForTesting(new Dictionary<string, string?> { ["Required"] = value });
+            var provider = Assert.Single(root.Providers);
+            Assert.True(provider.TryGet("HTTP_PORTS", out var port));
+            Assert.Null(port);
+            Assert.False(provider.TryGet("https_ports", out _));
+        }
+        Assert.Equal(["second", "third"], observed);
     }
 
     [Fact]
