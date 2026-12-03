@@ -115,7 +115,7 @@ builder.AddClcConfigurationWithBootstrap(ApplicationDirectoryName);
 // builder.AddClcConfigurationWithBootstrap(ApplicationDirectoryName, "templates/example.json");
 ```
 
-If the effective deployment's `Config/application.json` does not exist, the helper creates the directory as needed and copies `<ContentRootPath>/config/example.json` byte for byte to a unique temporary file in `Config`. It closes the copy before publishing it at the final path without overwriting. On Unix this step requires a filesystem that supports hard links. An interruption during copying can leave a temporary file. The next attempt uses a fresh name. An existing operational file can be loaded independently of the example.
+The helper reads and validates the operational `Config/application.json` first. Unreadable or invalid configuration reports the operational path and its failure reason. A directory or dangling link at that path reports `UnreadableFile`. Only when the operational file is genuinely missing does the helper create the directory and copy `<ContentRootPath>/config/example.json` byte for byte to a unique temporary file in `Config`. It closes the copy before publishing it at the final path without overwriting. On Unix this step requires a filesystem that supports hard links. An interruption during copying can leave a temporary file. The next attempt uses a fresh name.
 
 A successful copy **always throws `ClcConfigurationException` with `Reason == ConfigurationCreated`** to stop startup, even if the example has no placeholders. Edit the created file with deployment values, review its permissions, then restart. On subsequent calls, the helper rejects any literal, case-sensitive `REPLACE_ME` substring in the decoded file text, including comments, keys, and connection strings, with `Reason == UnreplacedPlaceholder`. This is a simple marker check, not application-specific validation or secret detection. The existing `AddClcConfiguration` and hostless reader do not enable it.
 
@@ -155,7 +155,7 @@ Use a known command-capable application version, not an older binary that may ig
 
 ## Provider behavior
 
-The selected ProgramData `application.json` is read once during initialization and parsed into an in-memory startup snapshot with no file watcher or reload. Its keys are authoritative. Existing application configuration providers are cleared, including `appsettings*.json`, environment variables, command-line application values, and providers previously added to the builder. Values for these hosting listener controls are retained from the builder as a lower-precedence source, so an `application.json` entry with the same key remains authoritative:
+The selected ProgramData `application.json` is read once during initialization and parsed into an in-memory startup snapshot with no file watcher or reload. The snapshot preserves .NET JSON configuration lookup and binding semantics, including case-insensitive keys, arrays, empty objects, and explicit nulls. Its keys are authoritative. Existing application configuration providers are cleared, including `appsettings*.json`, environment variables, command-line application values, and providers previously added to the builder. Values for these hosting listener controls are retained from the builder as a lower-precedence source, so an `application.json` entry with the same key remains authoritative:
 
 - `urls`
 - `http_ports`
@@ -294,12 +294,15 @@ The deployment process must **preserve or stamp the deployment-local `appsetting
 
 ## Build and test
 
-The focused tests cover path resolution, directory-name validation, provider authority, listener-setting retention, startup snapshots, hostless and temporary-file reads, encoding and parser boundaries, malformed escaped property names, redacted errors, disposable fixture cleanup, and package-backed public API usage. A real `WebApplicationFactory.CreateClient` integration test confirms that isolated test settings replace earlier providers while listener settings remain available; it does not create a conventional configuration file. The packed-package smoke test publishes a package-backed consumer and runs discovery and malformed-command checks as separate processes on Windows and Linux, before any conventional configuration exists. It verifies exact stdout/stderr, exit codes, and that discovery leaves the application data directory absent. It also exercises identical Production deployments before and after restamping the preview override, compares discovery with each builder's recorded paths using an isolated operational root, verifies package metadata, checks the public startup extension against a unique missing path without creating it, loads a temporary JSON fixture through the hostless reader, and starts a consumer host with isolated test settings. A second packed consumer compiles/publishes the Worker sample, asserts that its runtimeconfig and dependency graph contain no ASP.NET requirement, and starts a real Generic Host hosted service using an isolated dotnet root with only Microsoft.NETCore.App installed. Publish fixtures cover default-on rejection, explicit opt-out, allowed examples, excluded operational files, case-insensitive nested names, and renamed source/output paths. Both suites run on Windows and Linux; no Windows service is installed. All test fixtures stay in temporary directories; tests do not write to machine ProgramData.
+The suite covers path resolution, provider authority, listener defaults, configuration parsing and snapshots, isolated host startup, and the packaged public APIs. On Windows and Linux, it compiles and publishes the checked-in Web and Worker entry points against a locally packed NuGet package and runs their discovery commands. Temporary consumer projects use the repository's `global.json`, isolated NuGet caches, and source mapping for the local package. The Worker test runs with only Microsoft.NETCore.App installed in its isolated runtime.
 
-```text
-dotnet restore Clc.Configuration.slnx
+Separate deployment fixtures exercise malformed discovery commands, side-by-side deployment identity, hostless reads, isolated startup, and ordinary and single-file publish guards. The tests use temporary configuration files and leave machine application data untouched. The version-handoff script checks the local fallback, explicit matching properties, the CI version, and the expected mismatch failure. For successful cases it checks package metadata, the restored version, and the installed assembly payload without publishing or starting consumer apps.
+
+```bash
+dotnet restore Clc.Configuration.slnx --locked-mode
 dotnet build Clc.Configuration.slnx --configuration Release --no-restore
-dotnet test Clc.Configuration.slnx --configuration Release --no-build
+dotnet test Clc.Configuration.slnx --configuration Release --no-build --no-restore
+bash scripts/test_package_consumer_versions.sh
 ```
 
 ## License and NuGet package
@@ -329,7 +332,7 @@ git tag <release-tag>
 git push origin <release-tag>
 ```
 
-No GitHub Release object is needed. The tag starts Windows and Linux build/test checks, package validation, and artifact upload. Untagged pull request and `master` builds use `0.0.0-ci.<run number>.<attempt>`; local builds use `0.0.0-local` unless a version is supplied. The packed consumer smoke test uses the same resolved version in its package reference and its isolated package cache. After checks pass, a separate publish job downloads the package and SHA-256 sidecar, verifies the checksum and tag, enters `nuget-production`, and obtains a short-lived key through NuGet trusted publishing. Pull requests and ordinary branch pushes cannot publish.
+No GitHub Release object is needed. The tag starts Windows and Linux build/test checks, package validation, and artifact upload. Untagged pull request and `master` builds use `0.0.0-ci.<run number>.<attempt>`; local builds use `0.0.0-local` unless a version is supplied. The package-version test verifies that the consumer restores the same resolved version into its isolated package cache. After checks pass, a separate publish job downloads the package and SHA-256 sidecar, verifies the checksum and tag, enters `nuget-production`, and obtains a short-lived key through NuGet trusted publishing. Pull requests and ordinary branch pushes cannot publish.
 
 Published package versions are immutable. A duplicate-version conflict fails the publish step and requires operator investigation. If an earlier upload may have succeeded, verify the existing package before deciding how to proceed.
 

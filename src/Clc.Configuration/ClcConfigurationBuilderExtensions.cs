@@ -6,7 +6,8 @@ namespace Clc.Configuration;
 /// <remarks>Startup and bootstrap resolve the optional nested ClcConfiguration.ApplicationDirectoryName
 /// from deployment-local appsettings.json before accessing the operational configuration.
 /// Single-file deployments use the directory containing the deployed executable, including when .NET extracts the bundle.
-/// Each replacement applies the new snapshot over the builder's original hosting listener defaults.</remarks>
+/// Each replacement applies the snapshot over the builder's original hosting listener defaults
+/// and preserves .NET JSON configuration lookup and binding semantics.</remarks>
 public static class ClcConfigurationBuilderExtensions
 {
     /// <summary>Returns the application paths recorded by successful configuration initialization on this builder.</summary>
@@ -30,8 +31,8 @@ public static class ClcConfigurationBuilderExtensions
     }
 
     /// <summary>
-    /// Copies the first-run template to a temporary file, then moves the completed copy into place
-    /// without overwriting an existing file. Checks existing configuration for REPLACE_ME before loading.
+    /// Reads and validates the operational configuration, including a check for REPLACE_ME.
+    /// Only a genuinely missing file triggers publication of a completed template copy without overwriting.
     /// A newly created file always throws ConfigurationCreated so it can be reviewed before startup.
     /// </summary>
     /// <typeparam name="TBuilder">The concrete application builder type.</typeparam>
@@ -49,8 +50,9 @@ public static class ClcConfigurationBuilderExtensions
     }
 
     /// <summary>
-    /// Opts a Generic Host or worker into first-run template copying and REPLACE_ME detection.
-    /// Existing files are never overwritten. A new file must be reviewed before restarting.
+    /// Checks operational configuration for REPLACE_ME and reports unreadable or invalid files directly.
+    /// Copies the template only when the operational file is genuinely missing and never overwrites an existing file.
+    /// A new file must be reviewed before restarting.
     /// </summary>
     /// <param name="builder">The application host builder, before services read configuration.</param>
     /// <param name="applicationDirectoryName">The application's default portable directory name beneath OS CommonApplicationData.</param>

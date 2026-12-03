@@ -1,13 +1,112 @@
 using System.Text;
+using System.Text.Json;
 using Clc.Configuration.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Xunit.Abstractions;
 
 namespace Clc.Configuration.Tests;
 
-public sealed class ConfigurationBootstrapTests
+public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StartupAndHostlessSnapshotsMatchFrameworkJsonEntriesAndBinding(bool web)
+    {
+        using var fixture = new BootstrapFixture();
+        fixture.WriteConfiguration("""
+            {
+              // The same document is read by both providers.
+              "Bytes": [1, 2, 3],
+              "EmptyBytes": [],
+              "Base64Bytes": "AQID",
+              "ExplicitNull": null,
+              "NullElements": ["before", null, "after"],
+              "EmptyArray": [],
+              "EmptyObject": {},
+              "EmptyString": "",
+              "Enabled": true,
+              "Count": -42,
+              "Ratio": 1.25e1,
+              "Nested": {"Name": "nested"},
+              "Items": [{"Name": "first"}, {"Name": "second"}],
+              "Matrix": [[1, 2], [3]],
+              "urls": null,
+              "http_ports": "",
+              "Logging": {"LogLevel": {"Default": "wArNiNg"}},
+            }
+            """);
+        using var stream = File.OpenRead(fixture.ConfigurationPath);
+        using var framework = (ConfigurationRoot)new ConfigurationBuilder().AddJsonStream(stream).Build();
+        using var hostless = (ConfigurationRoot)ClcConfigurationReader.LoadFromFile(
+            BootstrapFixture.AppName, fixture.ConfigurationPath);
+        var builder = fixture.CreateBuilder(web);
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["urls"] = "http://original.test", ["http_ports"] = "8080"
+        });
+        fixture.Load(builder, bootstrap: !web);
+
+        var frameworkProvider = Assert.Single(framework.Providers);
+        Assert.False(frameworkProvider.TryGet("Bytes", out _));
+        Assert.False(frameworkProvider.TryGet("Nested", out _));
+        Assert.True(frameworkProvider.TryGet("ExplicitNull", out var explicitNull));
+        Assert.Null(explicitNull);
+        var expectedOptions = Assert.IsType<SnapshotOptions>(framework.Get<SnapshotOptions>());
+        Assert.Equal(new byte[] { 1, 2, 3 }, expectedOptions.Bytes);
+        Assert.Equal(new byte[] { 1, 2, 3 }, expectedOptions.Base64Bytes);
+        Assert.Equal(new string?[] { "before", null, "after" }, expectedOptions.NullElements);
+        var expectedExisting = new SnapshotOptions { Bytes = [9], ExplicitNull = "before", EmptyArray = [9] };
+        framework.Bind(expectedExisting);
+
+        foreach (var snapshot in new[] { hostless, (IConfigurationRoot)builder.Configuration })
+        {
+            var provider = snapshot.Providers.Last();
+            foreach (var key in framework.AsEnumerable().Select(pair => pair.Key).Append("MISSING"))
+            {
+                Assert.Equal(frameworkProvider.TryGet(key, out var expected), provider.TryGet(key, out var actual));
+                Assert.Equal(expected, actual);
+            }
+
+            Assert.Equal(framework["bYtEs:1"], snapshot["bYtEs:1"]);
+            Assert.Equal("second", snapshot["iTeMs:1:nAmE"]);
+            Assert.Equal("3", snapshot["Matrix:1:0"]);
+            Assert.Null(snapshot["urls"]);
+            Assert.Equal("", snapshot["http_ports"]);
+            Assert.Equal(expectedOptions.Bytes, snapshot.GetSection("bYtEs").Get<byte[]>());
+            Assert.Equal(JsonSerializer.Serialize(expectedOptions), JsonSerializer.Serialize(snapshot.Get<SnapshotOptions>()));
+
+            var existing = new SnapshotOptions { Bytes = [9], ExplicitNull = "before", EmptyArray = [9] };
+            snapshot.Bind(existing);
+            Assert.Equal(JsonSerializer.Serialize(expectedExisting), JsonSerializer.Serialize(existing));
+        }
+    }
+
+    private sealed class SnapshotOptions
+    {
+        public byte[]? Bytes { get; set; }
+        public byte[]? EmptyBytes { get; set; }
+        public byte[]? Base64Bytes { get; set; }
+        public string? ExplicitNull { get; set; }
+        public string?[]? NullElements { get; set; }
+        public int[]? EmptyArray { get; set; }
+        public SnapshotItem? EmptyObject { get; set; }
+        public string? EmptyString { get; set; }
+        public bool Enabled { get; set; }
+        public int Count { get; set; }
+        public double Ratio { get; set; }
+        public SnapshotItem? Nested { get; set; }
+        public SnapshotItem[]? Items { get; set; }
+        public int[][]? Matrix { get; set; }
+    }
+
+    private sealed class SnapshotItem
+    {
+        public string? Name { get; set; }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -318,23 +417,144 @@ public sealed class ConfigurationBootstrapTests
         Assert.False(File.Exists(fixture.ConfigurationPath));
     }
 
-    [Fact]
-    public void DestinationFailureIsRedactedAndDoesNotRemoveExistingData()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DirectoryAtOperationalPathIsUnreadableAndKeepsExistingData(bool withExample)
     {
         using var fixture = new BootstrapFixture();
-        fixture.WriteExample("{\"Token\":\"SECRET_SENTINEL\"}");
-        Directory.CreateDirectory(Path.GetDirectoryName(fixture.ConfigurationPath)!);
+        if (withExample)
+        {
+            fixture.WriteExample("{\"Token\":\"SECRET_SENTINEL\"}");
+        }
         Directory.CreateDirectory(fixture.ConfigurationPath);
         var sentinelPath = Path.Combine(fixture.ConfigurationPath, "keep.txt");
         File.WriteAllText(sentinelPath, "keep");
 
         var error = Assert.Throws<ClcConfigurationException>(() => fixture.Load(fixture.CreateBuilder()));
 
-        Assert.Equal(ClcConfigurationErrorReason.BootstrapFailed, error.Reason);
+        Assert.Equal(ClcConfigurationErrorReason.UnreadableFile, error.Reason);
         Assert.Equal(fixture.ConfigurationPath, error.FilePath);
         Assert.Null(error.InnerException);
         Assert.DoesNotContain("SECRET_SENTINEL", error.ToString());
         Assert.Equal("keep", File.ReadAllText(sentinelPath));
+    }
+
+    [Fact]
+    public void UnreadableOperationalFileKeepsPriorConfigurationAndPaths()
+    {
+        using var fixture = new BootstrapFixture();
+        fixture.WriteConfiguration("""{"Value":"previous"}""");
+        var builder = fixture.CreateBuilder();
+        var previous = fixture.Load(builder);
+        const string nextName = "clc-locked-test";
+        const string nextJson = """{"Value":"locked"}""";
+        fixture.WriteConfiguration(nextJson, nextName);
+        var nextPath = fixture.ResolvePaths(nextName).ConfigurationFilePath;
+        ClcConfigurationException error;
+        using (File.Open(nextPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            error = Assert.Throws<ClcConfigurationException>(() => fixture.Load(builder, applicationDirectoryName: nextName));
+        }
+
+        Assert.Equal(ClcConfigurationErrorReason.UnreadableFile, error.Reason);
+        Assert.Equal(nextPath, error.FilePath);
+        Assert.Null(error.InnerException);
+        Assert.Equal(nextJson, File.ReadAllText(nextPath));
+        Assert.Equal("previous", builder.Configuration["Value"]);
+        Assert.Same(previous, builder.GetClcApplicationPaths());
+    }
+
+    [Fact]
+    public void FileAtOperationalParentPathPreventsBootstrap()
+    {
+        using var fixture = new BootstrapFixture();
+        var paths = fixture.ResolvePaths(BootstrapFixture.AppName);
+        Directory.CreateDirectory(paths.ApplicationDataDirectory);
+        File.WriteAllText(paths.ConfigurationDirectory, "occupied");
+
+        var error = Assert.Throws<ClcConfigurationException>(() => fixture.Load(fixture.CreateBuilder()));
+
+        Assert.Equal(ClcConfigurationErrorReason.UnreadableFile, error.Reason);
+        Assert.Equal(fixture.ConfigurationPath, error.FilePath);
+        Assert.Equal("occupied", File.ReadAllText(paths.ConfigurationDirectory));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DanglingOperationalLinkPreventsBootstrap(bool linkInParentPath)
+    {
+        using var fixture = new BootstrapFixture();
+        fixture.WriteExample("{}");
+        var path = linkInParentPath ? Path.GetDirectoryName(fixture.ConfigurationPath)! : fixture.ConfigurationPath;
+        var target = Path.Combine(fixture.ContentRoot, "missing");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try
+        {
+            if (linkInParentPath) { Directory.CreateSymbolicLink(path, target); }
+            else { File.CreateSymbolicLink(path, target); }
+        }
+        catch (IOException error) when (OperatingSystem.IsWindows() && error.HResult == unchecked((int)0x80070522))
+        {
+            output.WriteLine("Windows denied symbolic link creation. This case requires Developer Mode or link privileges.");
+            return;
+        }
+
+        var failure = Assert.Throws<ClcConfigurationException>(() => fixture.Load(fixture.CreateBuilder()));
+
+        Assert.Equal(ClcConfigurationErrorReason.UnreadableFile, failure.Reason);
+        Assert.Equal(fixture.ConfigurationPath, failure.FilePath);
+        Assert.True(File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint));
+        Assert.False(Path.Exists(target));
+    }
+
+    [Theory]
+    [InlineData(ClcConfigurationErrorReason.MalformedJson)]
+    [InlineData(ClcConfigurationErrorReason.InvalidEncoding)]
+    [InlineData(ClcConfigurationErrorReason.SizeLimitExceeded)]
+    [InlineData(ClcConfigurationErrorReason.InvalidFrameworkLogLevel)]
+    public void InvalidOperationalConfigurationReportsItsOwnFailureWithoutAnExample(ClcConfigurationErrorReason reason)
+    {
+        using var fixture = new BootstrapFixture();
+        fixture.WriteConfiguration(reason switch
+        {
+            ClcConfigurationErrorReason.MalformedJson => """{"Token":"SECRET_SENTINEL\uD800"}""",
+            ClcConfigurationErrorReason.InvalidFrameworkLogLevel => """{"Logging":{"LogLevel":{"Default":"SECRET_SENTINEL"}}}""",
+            _ => "{}"
+        });
+        if (reason == ClcConfigurationErrorReason.InvalidEncoding)
+        {
+            File.WriteAllBytes(fixture.ConfigurationPath, [0xff]);
+        }
+        else if (reason == ClcConfigurationErrorReason.SizeLimitExceeded)
+        {
+            using var file = File.OpenWrite(fixture.ConfigurationPath);
+            file.SetLength(ExternalConfigurationLoader.MaximumConfigurationBytes + 1);
+        }
+
+        var error = Assert.Throws<ClcConfigurationException>(() => fixture.Load(fixture.CreateBuilder()));
+
+        Assert.Equal(reason, error.Reason);
+        Assert.Equal(fixture.ConfigurationPath, error.FilePath);
+        Assert.DoesNotContain("SECRET_SENTINEL", error.ToString());
+        Assert.Null(error.InnerException);
+    }
+
+    [Fact]
+    public void MissingFileErrorFromReloadSubscriberDoesNotTriggerBootstrap()
+    {
+        using var fixture = new BootstrapFixture();
+        fixture.WriteConfiguration("{}");
+        var builder = fixture.CreateBuilder();
+        var failure = new ClcConfigurationException(ClcConfigurationErrorReason.MissingFile, fixture.ConfigurationPath, null, null);
+        using var subscription = builder.Configuration.GetReloadToken().RegisterChangeCallback(_ => throw failure, null);
+
+        var error = Assert.Throws<AggregateException>(() => fixture.Load(builder));
+
+        Assert.Same(failure, Assert.Single(error.Flatten().InnerExceptions));
+        Assert.Equal("{}", File.ReadAllText(fixture.ConfigurationPath));
+        Assert.Throws<InvalidOperationException>(() => builder.GetClcApplicationPaths());
     }
 
     [Fact]
@@ -621,9 +841,13 @@ public sealed class ConfigurationBootstrapTests
         internal ClcApplicationPaths ResolvePaths(string applicationDirectoryName) =>
             ClcApplicationPaths.Resolve(applicationDirectoryName, Path.Combine(root, "appdata"));
 
-        internal IHostApplicationBuilder CreateBuilder(bool web = false) => web
-            ? WebApplication.CreateBuilder(new WebApplicationOptions { Args = [], ContentRootPath = ContentRoot })
-            : Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = [], ContentRootPath = ContentRoot });
+        internal IHostApplicationBuilder CreateBuilder(bool web = false)
+        {
+            string[] args = ["--hostBuilder:reloadConfigOnChange=false"];
+            return web
+                ? WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, ContentRootPath = ContentRoot })
+                : Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = ContentRoot });
+        }
 
         internal void WriteExample(string json)
         {

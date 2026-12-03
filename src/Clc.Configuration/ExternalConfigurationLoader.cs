@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.Logging;
 
 namespace Clc.Configuration;
@@ -27,19 +28,18 @@ internal static class ExternalConfigurationLoader
     internal static string ResolvePath(string applicationDirectoryName, string programDataRoot) =>
         ClcApplicationPaths.Resolve(applicationDirectoryName, programDataRoot).ConfigurationFilePath;
 
-    internal static void AddFromFile(IHostApplicationBuilder builder, string applicationDirectoryName, string path,
-        bool rejectPlaceholders = false)
+    internal static void AddFromFile(IHostApplicationBuilder builder, string applicationDirectoryName, string path)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ClcApplicationPaths.ValidateApplicationDirectoryName(applicationDirectoryName);
-        var configuration = ReadSnapshot(ValidateAndNormalizeFilePath(path), rejectPlaceholders);
+        var configuration = ReadSnapshot(path);
         ReplaceConfiguration(builder.Configuration, configuration);
     }
 
     internal static IConfiguration LoadFromFile(string applicationDirectoryName, string path)
     {
         ClcApplicationPaths.ValidateApplicationDirectoryName(applicationDirectoryName);
-        var configuration = ReadSnapshot(ValidateAndNormalizeFilePath(path));
+        var configuration = ReadSnapshot(path);
         return new ConfigurationBuilder().AddInMemoryCollection(configuration).Build();
     }
 
@@ -104,8 +104,9 @@ internal static class ExternalConfigurationLoader
         return settings;
     }
 
-    private static Dictionary<string, string?> ReadSnapshot(string path, bool rejectPlaceholders = false)
+    internal static Dictionary<string, string?> ReadSnapshot(string path, bool rejectPlaceholders = false)
     {
+        path = ValidateAndNormalizeFilePath(path);
         var jsonBytes = ReadJsonBytes(path) ?? throw CreateError(path, ClcConfigurationErrorReason.MissingFile);
 
         // Only the bootstrap integration enables this literal, case-sensitive text check.
@@ -129,14 +130,7 @@ internal static class ExternalConfigurationLoader
         try
         {
             using var snapshot = new MemoryStream(jsonBytes, writable: false);
-            using var loaded = (ConfigurationRoot)new ConfigurationBuilder()
-                .AddJsonStream(snapshot)
-                .Build();
-
-            configuration = loaded.AsEnumerable().ToDictionary(
-                pair => pair.Key,
-                pair => pair.Value,
-                StringComparer.OrdinalIgnoreCase);
+            configuration = new JsonSnapshotProvider().Read(snapshot);
         }
         catch (JsonException exception)
         {
@@ -155,6 +149,15 @@ internal static class ExternalConfigurationLoader
         }
 
         return configuration;
+    }
+
+    private sealed class JsonSnapshotProvider() : JsonStreamConfigurationProvider(new JsonStreamConfigurationSource())
+    {
+        internal Dictionary<string, string?> Read(Stream stream)
+        {
+            Load(stream);
+            return new Dictionary<string, string?>(Data, StringComparer.OrdinalIgnoreCase);
+        }
     }
 
     internal static byte[]? ReadJsonBytes(string path)
@@ -185,7 +188,12 @@ internal static class ExternalConfigurationLoader
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
-            return null;
+            if (IsMissingPath(path))
+            {
+                return null;
+            }
+
+            throw CreateError(path, ClcConfigurationErrorReason.UnreadableFile);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -200,6 +208,36 @@ internal static class ExternalConfigurationLoader
         {
             throw CreateError(path, ClcConfigurationErrorReason.InvalidEncoding);
         }
+    }
+
+    private static bool IsMissingPath(string path)
+    {
+        // An open can report file-not-found for a dangling link or a blocked parent path.
+        try
+        {
+            for (string? entry = path; entry is not null; entry = Path.GetDirectoryName(entry))
+            {
+                FileAttributes attributes;
+                try
+                {
+                    attributes = File.GetAttributes(entry);
+                }
+                catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    continue;
+                }
+
+                return entry != path && (attributes & FileAttributes.Directory) != 0 &&
+                    ((attributes & FileAttributes.ReparsePoint) == 0 ||
+                        Directory.ResolveLinkTarget(entry, returnFinalTarget: true) is not { Exists: false });
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return false;
+        }
+
+        return false;
     }
 
     internal static JsonDocument ParseJson(string path, byte[] jsonBytes)
