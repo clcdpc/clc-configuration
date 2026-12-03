@@ -2,12 +2,14 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 
 namespace Clc.Configuration.Tests;
 
 internal static class PackageProcessHost
 {
+    private const string StartupHooks = "DOTNET_STARTUP_HOOKS";
     private static string DotnetHost => Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
     private static string HostAssembly => typeof(PackageProcessHost).Assembly.Location;
 
@@ -20,7 +22,7 @@ internal static class PackageProcessHost
         };
     }
 
-    internal static void Wrap(ProcessStartInfo startInfo)
+    internal static string Wrap(ProcessStartInfo startInfo)
     {
         startInfo.ArgumentList.Insert(0, startInfo.FileName);
         startInfo.ArgumentList.Insert(0, "--run-package-command");
@@ -29,6 +31,10 @@ internal static class PackageProcessHost
         startInfo.RedirectStandardInput = true;
         startInfo.RedirectStandardOutput = true;
         startInfo.RedirectStandardError = true;
+
+        // Load the command's startup hooks in the command's own runtime.
+        startInfo.Environment.Remove(StartupHooks, out var startupHooks);
+        return JsonSerializer.Serialize(startupHooks);
     }
 
     public static int Main(string[] args)
@@ -36,7 +42,7 @@ internal static class PackageProcessHost
         switch (args)
         {
             case ["--run-package-command", var executable, .. var arguments]:
-                if (Console.OpenStandardInput().ReadByte() != '1')
+                if (Console.ReadLine() is not string launch)
                 {
                     return 2;
                 }
@@ -46,7 +52,13 @@ internal static class PackageProcessHost
                     throw new Win32Exception(Marshal.GetLastPInvokeError(), "Could not create the package process group.");
                 }
 
-                using (var command = StartChild(new ProcessStartInfo(executable, arguments)))
+                var commandStartInfo = new ProcessStartInfo(executable, arguments);
+                if (JsonSerializer.Deserialize<string>(launch) is string startupHooks)
+                {
+                    commandStartInfo.Environment[StartupHooks] = startupHooks;
+                }
+
+                using (var command = StartChild(commandStartInfo))
                 {
                     command.WaitForExit();
                     return command.ExitCode;

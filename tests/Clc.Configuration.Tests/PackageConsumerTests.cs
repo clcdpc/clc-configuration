@@ -489,7 +489,7 @@ public sealed partial class PackageConsumerTests
     private static async Task<ProcessResult> CapturePackageProcessAsync(
         Process process, int expectedExitCode, CancellationToken timeout)
     {
-        PackageProcessHost.Wrap(process.StartInfo);
+        var launch = PackageProcessHost.Wrap(process.StartInfo);
         using var job = PackageProcessHost.CreateWindowsJob();
         Assert.True(process.Start(), "Could not start the package process host.");
         var outputTask = process.StandardOutput.ReadToEndAsync(timeout);
@@ -507,7 +507,7 @@ public sealed partial class PackageConsumerTests
 
             // The launcher waits for this signal before starting the command.
             timeout.ThrowIfCancellationRequested();
-            process.StandardInput.Write('1');
+            await process.StandardInput.WriteLineAsync(launch.AsMemory(), timeout);
             process.StandardInput.Close();
 
             await process.WaitForExitAsync(timeout);
