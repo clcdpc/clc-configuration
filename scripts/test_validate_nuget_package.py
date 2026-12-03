@@ -73,6 +73,8 @@ def run(ordinary, ordinary_version, work):
 
     reject([(name, data) for name, data in files.items() if name != DLL], "exactly one")
     reject((files | {DLL: b"invalid DLL"}).items(), "Invalid packaged assembly")
+    # Drop trailing PE section data while leaving the version metadata readable.
+    reject((files | {DLL: files[DLL][:-2048]}).items(), "Truncated or invalid PE section")
     reject((files | {DLL: smoke_dll}).items(), "found '9.8.7-smoke.4")
     reject((files | {DLL: reference_dll.read_bytes()}).items(), "Package contains a compiler reference assembly")
     reader = ROOT / "scripts/PackageAssemblyValidator/bin/Release/net10.0/PackageAssemblyValidator.dll"

@@ -1,13 +1,21 @@
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 
-// Read only ECMA-335 metadata. The package and its dependencies are never loaded.
+// Inspect PE headers and ECMA-335 metadata without loading the package assembly.
 try
 {
     using var bytes = new MemoryStream();
     Console.OpenStandardInput().CopyTo(bytes);
     bytes.Position = 0;
     using var pe = new PEReader(bytes);
+    foreach (var section in pe.PEHeaders.SectionHeaders)
+    {
+        var offset = section.PointerToRawData;
+        var size = section.SizeOfRawData;
+        if (offset < 0 || size < 0 || (size > 0 && (long)offset + size > bytes.Length))
+            throw new InvalidDataException($"Truncated or invalid PE section '{section.Name}'.");
+    }
+
     var metadata = pe.GetMetadataReader();
     var assembly = metadata.GetAssemblyDefinition();
     if (metadata.GetString(assembly.Name) != "Clc.Configuration")
