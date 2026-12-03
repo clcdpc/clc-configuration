@@ -79,10 +79,14 @@ jobs:
         env:
           PACKAGE_VERSION: ${{ steps.version.outputs.package_version }}
         run: |
-          find src tests -type f \( -path '*/bin/*' -o -path '*/obj/*' \) -print0 |
-            sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/ordinary-build.sha256"
+          snapshot_ordinary_outputs() {
+            find src tests -type f \( -path '*/bin/*' -o -path '*/obj/*' \) -print0 |
+              LC_ALL=C sort -z | xargs -0 sha256sum
+          }
+          snapshot_ordinary_outputs > "$RUNNER_TEMP/ordinary-build.before.sha256"
           bash scripts/test_package_consumer_versions.sh
-          sha256sum --check --quiet "$RUNNER_TEMP/ordinary-build.sha256"
+          snapshot_ordinary_outputs > "$RUNNER_TEMP/ordinary-build.after.sha256"
+          diff -u "$RUNNER_TEMP/ordinary-build.before.sha256" "$RUNNER_TEMP/ordinary-build.after.sha256"
 
       - name: Test
         env:

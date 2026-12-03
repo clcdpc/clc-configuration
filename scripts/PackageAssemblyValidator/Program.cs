@@ -23,6 +23,10 @@ try
         if (constructor.Parent.Kind != HandleKind.TypeReference)
             continue;
         var type = metadata.GetTypeReference((TypeReferenceHandle)constructor.Parent);
+        if (metadata.StringComparer.Equals(type.Namespace, "System.Runtime.CompilerServices") &&
+            metadata.StringComparer.Equals(type.Name, "ReferenceAssemblyAttribute"))
+            throw new InvalidDataException("Package contains a compiler reference assembly. The lib entry must contain the runtime assembly.");
+
         if (!metadata.StringComparer.Equals(type.Namespace, "System.Reflection") ||
             !metadata.StringComparer.Equals(type.Name, "AssemblyInformationalVersionAttribute"))
             continue;

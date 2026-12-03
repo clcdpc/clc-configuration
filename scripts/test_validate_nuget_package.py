@@ -32,13 +32,16 @@ def check(package, version, error=None):
     print(f"{package.name}: {error or 'valid checksum'}", flush=True)
 
 
-def pack(directory, version, *properties):
+def pack(directory, version, *properties, reference_dll=None):
     with tempfile.TemporaryDirectory(dir=directory) as artifacts:
         subprocess.run(
             ["dotnet", "pack", str(PROJECT), "-c", "Release", "--artifacts-path", artifacts,
              "--output", str(directory), "-p:RestoreLockedMode=true", f"-p:Version={version}",
              f"-p:PackageVersion={version}", *properties], cwd=ROOT, check=True,
         )
+        if reference_dll is not None:
+            reference = Path(artifacts) / "obj/Clc.Configuration/release/ref/Clc.Configuration.dll"
+            reference_dll.write_bytes(reference.read_bytes())
     return directory / f"Clc.Configuration.{version}.nupkg"
 
 
@@ -54,7 +57,8 @@ def run(ordinary, ordinary_version, work):
 
     # Hold the release filename, nuspec and all other entries fixed, changing only the payload.
     version = "1.2.3"
-    package = pack(work, version)
+    reference_dll = work / "reference.dll"
+    package = pack(work, version, reference_dll=reference_dll)
     check(package, version)
     with zipfile.ZipFile(package) as archive:
         files = {name: archive.read(name) for name in archive.namelist()}
@@ -70,6 +74,7 @@ def run(ordinary, ordinary_version, work):
     reject([(name, data) for name, data in files.items() if name != DLL], "exactly one")
     reject((files | {DLL: b"invalid DLL"}).items(), "Invalid packaged assembly")
     reject((files | {DLL: smoke_dll}).items(), "found '9.8.7-smoke.4")
+    reject((files | {DLL: reference_dll.read_bytes()}).items(), "Package contains a compiler reference assembly")
     reader = ROOT / "scripts/PackageAssemblyValidator/bin/Release/net10.0/PackageAssemblyValidator.dll"
     reject((files | {DLL: reader.read_bytes()}).items(), "Unexpected assembly identity")
     reject([*files.items(), (DLL.upper(), files[DLL])], "exactly one")
