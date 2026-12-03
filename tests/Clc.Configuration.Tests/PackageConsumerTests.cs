@@ -455,17 +455,27 @@ public sealed partial class PackageConsumerTests
         Assert.Empty(unrelated.StandardError);
     }
 
-    private static async Task<ProcessResult> RunDotnetAsync(
+    private static Task<ProcessResult> RunDotnetAsync(
         string workingDirectory,
         IReadOnlyList<string> arguments,
         string packageCache,
         int expectedExitCode = 0,
-        string dotnet = "dotnet")
+        string dotnet = "dotnet") =>
+        RunPackageProcessAsync(workingDirectory, dotnet, arguments, packageCache, expectedExitCode);
+
+    private static async Task<ProcessResult> RunPackageProcessAsync(
+        string workingDirectory,
+        string executable,
+        IReadOnlyList<string> arguments,
+        string packageCache,
+        int expectedExitCode = 0,
+        string? environmentName = null,
+        string? environmentValue = null)
     {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo
         {
-            FileName = dotnet,
+            FileName = executable,
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -473,6 +483,10 @@ public sealed partial class PackageConsumerTests
             CreateNoWindow = true
         };
         process.StartInfo.Environment["NUGET_PACKAGES"] = packageCache;
+        if (environmentName is not null)
+        {
+            process.StartInfo.Environment[environmentName] = environmentValue;
+        }
         foreach (var argument in arguments)
         {
             process.StartInfo.ArgumentList.Add(argument);
@@ -482,7 +496,7 @@ public sealed partial class PackageConsumerTests
         var result = await CapturePackageProcessAsync(process, expectedExitCode, timeout.Token);
         Assert.True(
             result.ExitCode == expectedExitCode,
-            $"dotnet {string.Join(' ', arguments)} exited with {result.ExitCode}.{Environment.NewLine}{result.StandardOutput}{result.StandardError}");
+            $"{executable} {string.Join(' ', arguments)} exited with {result.ExitCode}.{Environment.NewLine}{result.StandardOutput}{result.StandardError}");
         return result;
     }
 

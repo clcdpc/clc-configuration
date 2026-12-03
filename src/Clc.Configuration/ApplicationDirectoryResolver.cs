@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 
 namespace Clc.Configuration;
@@ -8,11 +9,36 @@ internal static class ApplicationDirectoryResolver
     internal static ClcApplicationPaths Resolve(string defaultName, string? baseDirectory = null, string? programDataRoot = null)
     {
         ClcApplicationPaths.ValidateApplicationDirectoryName(defaultName);
-        var path = Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "appsettings.json");
+        var path = Path.Combine(baseDirectory ?? GetDeploymentDirectory(), "appsettings.json");
         var name = ReadOverride(path) ?? defaultName;
         return programDataRoot is null
             ? ClcApplicationPaths.Resolve(name)
             : ClcApplicationPaths.Resolve(name, programDataRoot);
+    }
+
+    private static string GetDeploymentDirectory()
+    {
+        // CoreCLR reports the bundle executable as argument zero for single-file apps,
+        // including full extraction. For folder deployments it reports the managed DLL.
+        var entryPath = Environment.GetCommandLineArgs()[0];
+        if (!Path.IsPathFullyQualified(entryPath) || Environment.ProcessPath is not { } processPath ||
+            !Path.IsPathFullyQualified(processPath))
+        {
+            return AppContext.BaseDirectory;
+        }
+
+        var comparison = StringComparison.Ordinal;
+        if (OperatingSystem.IsWindows())
+        {
+            // A native launcher can leave parent directory segments in the process path.
+            entryPath = Path.GetFullPath(entryPath);
+            processPath = Path.GetFullPath(processPath);
+            comparison = StringComparison.OrdinalIgnoreCase;
+        }
+
+        return string.Equals(entryPath, processPath, comparison) && Assembly.GetEntryAssembly() is not null
+            ? Path.GetDirectoryName(entryPath)!
+            : AppContext.BaseDirectory;
     }
 
     private static string? ReadOverride(string path)

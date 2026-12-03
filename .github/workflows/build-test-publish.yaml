@@ -181,4 +181,4 @@ jobs:
       - name: Publish package to nuget.org
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-        run: dotnet nuget push "$PACKAGE_OUTPUT_DIR/$PACKAGE_FILE" --api-key "$NUGET_API_KEY" --source "$NUGET_SOURCE" --skip-duplicate
+        run: dotnet nuget push "$PACKAGE_OUTPUT_DIR/$PACKAGE_FILE" --api-key "$NUGET_API_KEY" --source "$NUGET_SOURCE"

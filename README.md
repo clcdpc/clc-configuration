@@ -50,7 +50,7 @@ Two deployments can run identical binaries in **Production** and use different o
 }
 ```
 
-Preview now reads `C:\ProgramData\clc_api-preview\Config\application.json`. Startup, first-run bootstrap, and command-line discovery all read the nested property directly from `<AppContext.BaseDirectory>/appsettings.json`. The working directory, host content root, environment-specific files, User Secrets, environment variables, command-line values, and previously registered providers cannot select the directory. The host keeps its original environment and content root.
+Preview now reads `C:\ProgramData\clc_api-preview\Config\application.json`. Startup, first-run bootstrap, and command-line discovery all read the nested property from the deployment-local `appsettings.json`. For framework-dependent and self-contained folder deployments, including IIS, this is the application base directory. For single-file deployments, place the file beside the deployed executable. With `IncludeAllContentForSelfExtract` enabled, .NET can use an extraction cache as its application base directory. The identity file is still read beside the executable. The working directory, host content root, environment-specific files, User Secrets, environment variables, command-line values, and previously registered providers cannot select the directory. The host keeps its original environment and content root.
 
 An absent file, section, or property uses the code-defined default. A present file must be a readable JSON object. Ordinary JSON comments, trailing commas, and case-insensitive property names are supported. The same bounded JSON reader handles both files (4 MiB, maximum depth 32). The section must be an object and the property must be a string that meets the same portable-name rules as the required default. Explicit nulls, empty or whitespace-only names, invalid names, and duplicate case-insensitive definitions of either the section or the property stop resolution. Values are validated as supplied.
 
@@ -261,7 +261,7 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
 
 ## Publish guard
 
-The NuGet package includes a **default-enabled** MSBuild publish guard, imported transitively. `dotnet publish` fails with `CLC_CONFIG001` if an SDK-resolved publish item has the filename `application.json`, case-insensitively, at any directory depth. Both source and destination names are checked, so linking or renaming an operational file does not bypass the guard. The guard runs before the SDK copies files or embeds them in a single-file executable. Ordinary builds are unaffected.
+The NuGet package includes a **default-enabled** MSBuild publish guard, imported transitively. `dotnet publish` fails with `CLC_CONFIG001` if an SDK-resolved publish item has the filename `application.json` at any directory depth. The guard matches source and destination names case-insensitively using the invariant culture. It runs before the SDK copies files or embeds them in a single-file executable. Ordinary builds are unaffected.
 
 Exclude operational files in the consuming project, for example:
 
@@ -288,7 +288,7 @@ Only `false` disables the guard. It checks the SDK publish item list, not JSON c
 The deployment process must **preserve or stamp the deployment-local `appsettings.json` on every deployment**, before discovery, validation, or startup. Replacing the preview file with ordinary publish output can silently reselect the code-defined default. Clc.Configuration leaves stamping and preservation to deployment tooling.
 
 1. On a test machine, publish one command-capable application with a known default, such as `clc_api`. Copy the same output into two separate deployment directories. Set both hosts to Production.
-2. Leave the first deployment on its default. Stamp the preview deployment with the JSON above. From a third directory, run `dotnet "<absolute path to each application DLL>" --clc-appdata-directory` for each copy. Verify the reported directory names are `clc_api` and `clc_api-preview`.
+2. Leave the first deployment on its default. Stamp the preview deployment with the JSON above. From a third directory, run `dotnet "<absolute path to each application DLL>" --clc-appdata-directory` for each folder deployment, or pass the same flag directly to each single-file executable. Verify the reported directory names are `clc_api` and `clc_api-preview`.
 3. Under each reported directory, provision `Config/application.json` with its own harmless `DeploymentProbe` value and grant the runtime identity read access. Start each app and inspect `builder.Configuration["DeploymentProbe"]` and `builder.GetClcApplicationPaths().ApplicationDataDirectory` after initialization. Each value should identify its deployment and each path should match discovery.
 4. Redeploy the original output to both directories, preserving or reapplying the preview stamp. Repeat discovery and restart both applications. Verify the same paths and probe values.
 
@@ -333,6 +333,8 @@ git push origin <release-tag>
 ```
 
 No GitHub Release object is needed. The tag starts Windows and Linux build/test checks, package validation, and artifact upload. Untagged pull request and `master` builds use `0.0.0-ci.<run number>.<attempt>`; local builds use `0.0.0-local` unless a version is supplied. The package-version test verifies that the consumer restores the same resolved version into its isolated package cache. After checks pass, a separate publish job downloads the package and SHA-256 sidecar, verifies the checksum and tag, enters `nuget-production`, and obtains a short-lived key through NuGet trusted publishing. Pull requests and ordinary branch pushes cannot publish.
+
+Published package versions are immutable. A duplicate-version conflict fails the publish step and requires operator investigation. If an earlier upload may have succeeded, verify the existing package before deciding how to proceed.
 
 ## Adoption notes
 
