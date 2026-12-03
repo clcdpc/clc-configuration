@@ -12,6 +12,13 @@
     </Task>
   </UsingTask>
 
+  <Target Name="_ClcGetFolderPublishMode">
+    <PropertyGroup>
+      <_ClcFolderPublish>false</_ClcFolderPublish>
+      <_ClcFolderPublish Condition="'$(DeployOnBuild)' == 'true' And '$(PublishProtocol)' == 'FileSystem'">true</_ClcFolderPublish>
+    </PropertyGroup>
+  </Target>
+
   <Target Name="ClcConfigurationValidatePublish"
           BeforeTargets="_ComputeFilesToBundle"
           Condition="'$(PublishSingleFile)' == 'true' And '$(ClcConfigurationValidatePublish)' != 'false'">
@@ -22,32 +29,33 @@
   <!-- A separate target is needed because MSBuild executes each target only once per publish. -->
   <Target Name="ClcConfigurationValidatePublishCopy"
           BeforeTargets="_ComputeResolvedFilesToPublishTypes"
+          DependsOnTargets="_ClcGetFolderPublishMode"
           Condition="'$(ClcConfigurationValidatePublish)' != 'false'">
     <ItemGroup>
       <_ClcCopyItem Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.CopyToPublishDirectory)' != 'Never'" />
     </ItemGroup>
-    <ClcValidatePublishFiles Files="@(_ClcCopyItem)" DestinationMetadata="RelativePath" CopyToFileSystem="true"
+    <ClcValidatePublishFiles Files="@(_ClcCopyItem)" DestinationMetadata="RelativePath"
+                             CopyToFileSystem="true" RebuildDestinationFileName="$(_ClcFolderPublish)"
                              Condition="'@(_ClcCopyItem)' != ''" />
   </Target>
 
   <!-- The Web SDK has already filtered local, project and package assets and computed their TargetPath. -->
   <Target Name="ClcConfigurationValidateStaticWebAssets"
           BeforeTargets="_PublishCopyStaticWebAssetsPreserveNewest;_PublishCopyStaticWebAssetsAlways;_PublishCopyStaticWebAssetsIfDifferent"
+          DependsOnTargets="_ClcGetFolderPublishMode"
           Condition="'$(ClcConfigurationValidatePublish)' != 'false'">
     <ClcValidatePublishFiles Files="@(_PublishStaticWebAssetsPreserveNewest);@(_PublishStaticWebAssetsCopyAlways);@(_PublishStaticWebAssetsIfDifferent)"
-                             DestinationMetadata="TargetPath" CheckOriginalItemSpec="true" CopyToFileSystem="true" />
+                             DestinationMetadata="TargetPath" CheckOriginalItemSpec="true"
+                             CopyToFileSystem="true" RebuildDestinationFileName="$(_ClcFolderPublish)" />
   </Target>
 
   <!-- DeployOnBuild profiles stage these items after _RemoveExcludeFiles. -->
   <Target Name="ClcConfigurationValidatePublishProfile"
           BeforeTargets="_CopyFilesToPublishIntermediateOutputPath"
+          DependsOnTargets="_ClcGetFolderPublishMode"
           Condition="'$(ClcConfigurationValidatePublish)' != 'false' And '@(DotNetPublishFiles)' != ''">
-    <PropertyGroup>
-      <_ClcFileSystemProfile>false</_ClcFileSystemProfile>
-      <_ClcFileSystemProfile Condition="'$(PublishProtocol)' == 'FileSystem'">true</_ClcFileSystemProfile>
-    </PropertyGroup>
     <ClcValidatePublishFiles Files="@(DotNetPublishFiles)" DestinationMetadata="DestinationRelativePath"
-                             CopyToFileSystem="true" RebuildDestinationFileName="$(_ClcFileSystemProfile)" />
+                             CopyToFileSystem="true" RebuildDestinationFileName="$(_ClcFolderPublish)" />
   </Target>
 
   <!-- BeforeTargets peers can run in any import order. Validate the parameters at the SDK task boundary. -->

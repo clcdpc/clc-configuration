@@ -123,6 +123,8 @@ public sealed partial class PackageConsumerTests
                 <Exclude>$(ExcludeFixture)</Exclude>
               </DotNetPublishFiles>
               <DotNetPublishFiles Include="../owner's example.json" DestinationRelativePath="nested/owner's example.json" />
+              <Content Include="../palette.json" Link="nested/Application.Json." CopyToPublishDirectory="Always"
+                       Condition="'$(UseOrdinaryCopy)' == 'true'" />
             </ItemGroup>
             """));
         document.Save(project);
@@ -130,18 +132,20 @@ public sealed partial class PackageConsumerTests
         File.WriteAllText(Path.Combine(root, "owner's example.json"), "{}");
         var staging = Path.Combine(root, "staging");
         var output = Path.Combine(root, "output");
-        foreach (var (destination, exclude) in new[]
+        foreach (var (destination, exclude, ordinaryCopy, rejected) in new[]
         {
-            ("nested/Application.Json", false),
-            ("nested/Application.Json.", false),
-            ("nested/Application.Json", true)
+            ("nested/Application.Json", false, false, true),
+            ("nested/Application.Json.", false, false, true),
+            ("nested/Application.Json.", true, true, true),
+            ("nested/Application.Json", true, false, false)
         })
         {
             var result = await RunDotnetAsync(root, ["build", project, "-p:DeployOnBuild=true",
                 "-p:WebPublishMethod=FileSystem", $"-p:PublishUrl={output}",
                 $"-p:PublishIntermediateOutputPath={staging}{Path.DirectorySeparatorChar}",
-                $"-p:FixtureDestination={destination}", $"-p:ExcludeFixture={exclude}"], cache, exclude ? 0 : 1);
-            if (exclude)
+                $"-p:FixtureDestination={destination}", $"-p:ExcludeFixture={exclude}", $"-p:UseOrdinaryCopy={ordinaryCopy}"],
+                cache, rejected ? 1 : 0);
+            if (!rejected)
             {
                 Assert.Equal("{}", File.ReadAllText(Path.Combine(output, "nested", "owner's example.json")));
             }
