@@ -6,6 +6,9 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
+
+from validate_nuget_package import validate_package
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "src/Clc.Configuration/Clc.Configuration.csproj"
@@ -30,6 +33,29 @@ def check(package, version, error=None):
         digest = hashlib.sha256(package.read_bytes()).hexdigest()
         assert sidecar.read_bytes() == f"{digest}  {package.name}\n".encode("utf-8")
     print(f"{package.name}: {error or 'valid checksum'}", flush=True)
+
+
+def check_repacked_package(original, replacement, version, work):
+    package = work / "repacked" / original.name
+    package.parent.mkdir()
+    original_bytes = original.read_bytes()
+    replacement_bytes = replacement.read_bytes()
+    package.write_bytes(original_bytes)
+
+    class RepackAfterInspection(zipfile.ZipFile):
+        def __exit__(self, *exc):
+            super().__exit__(*exc)
+            if exc[0] is None:
+                replacement.replace(package)
+
+    with patch.object(zipfile, "ZipFile", RepackAfterInspection):
+        validate_package(package, version)
+
+    assert package.read_bytes() == replacement_bytes
+    digest = hashlib.sha256(original_bytes).hexdigest()
+    sidecar = package.with_suffix(".nupkg.sha256")
+    assert sidecar.read_bytes() == f"{digest}  {package.name}\n".encode("utf-8")
+    print(f"{package.name}: checksum covers the inspected bytes after repack", flush=True)
 
 
 def pack(directory, version, *properties, reference_dll=None):
@@ -75,6 +101,7 @@ def run(ordinary, ordinary_version, work):
     reject((files | {DLL: b"invalid DLL"}).items(), "Invalid packaged assembly")
     # Drop trailing PE section data while leaving the version metadata readable.
     reject((files | {DLL: files[DLL][:-2048]}).items(), "Truncated or invalid PE section")
+    check_repacked_package(package, bad, version, work)
     reject((files | {DLL: smoke_dll}).items(), "found '9.8.7-smoke.4")
     reject((files | {DLL: reference_dll.read_bytes()}).items(), "Package contains a compiler reference assembly")
     reader = ROOT / "scripts/PackageAssemblyValidator/bin/Release/net10.0/PackageAssemblyValidator.dll"

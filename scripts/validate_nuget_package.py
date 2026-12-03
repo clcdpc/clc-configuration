@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import posixpath
 import subprocess
 import sys
@@ -38,7 +39,8 @@ def validate_package(package_path: Path, expected_version: str) -> str:
     if package_path.name != expected_name:
         raise ValueError(f"Expected package filename '{expected_name}', found '{package_path.name}'.")
 
-    with zipfile.ZipFile(package_path) as package:
+    package_bytes = package_path.read_bytes()
+    with zipfile.ZipFile(io.BytesIO(package_bytes)) as package:
         entries = {entry.filename.casefold(): entry for entry in package.infolist()}
         nuspecs = [entry for entry in package.infolist() if entry.filename.casefold().endswith(".nuspec")]
         if len(nuspecs) != 1:
@@ -91,7 +93,7 @@ def validate_package(package_path: Path, expected_version: str) -> str:
         if result.returncode:
             raise ValueError(f"Failed to validate '{assembly_path}'.")
 
-    digest = hashlib.sha256(package_path.read_bytes()).hexdigest()
+    digest = hashlib.sha256(package_bytes).hexdigest()
     checksum_path.write_text(f"{digest}  {package_path.name}\n", encoding="utf-8", newline="\n")
     return digest
 
