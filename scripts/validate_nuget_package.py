@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
+import posixpath
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -27,6 +30,8 @@ def child_text(parent: ElementTree.Element, name: str) -> str:
 
 
 def validate_package(package_path: Path, expected_version: str) -> str:
+    checksum_path = package_path.with_suffix(package_path.suffix + ".sha256")
+    checksum_path.unlink(missing_ok=True)
     if not package_path.is_file():
         raise ValueError(f"Package does not exist: {package_path}")
 
@@ -34,7 +39,8 @@ def validate_package(package_path: Path, expected_version: str) -> str:
     if package_path.name != expected_name:
         raise ValueError(f"Expected package filename '{expected_name}', found '{package_path.name}'.")
 
-    with zipfile.ZipFile(package_path) as package:
+    package_bytes = package_path.read_bytes()
+    with zipfile.ZipFile(io.BytesIO(package_bytes)) as package:
         entries = {entry.filename.casefold(): entry for entry in package.infolist()}
         nuspecs = [entry for entry in package.infolist() if entry.filename.casefold().endswith(".nuspec")]
         if len(nuspecs) != 1:
@@ -70,9 +76,25 @@ def validate_package(package_path: Path, expected_version: str) -> str:
             if required_entry not in entries:
                 raise ValueError(f"Package is missing required file '{required_entry}'.")
 
-    digest = hashlib.sha256(package_path.read_bytes()).hexdigest()
-    checksum_path = package_path.with_suffix(package_path.suffix + ".sha256")
-    checksum_path.write_text(f"{digest}  {package_path.name}\n", encoding="utf-8")
+        assembly_path = "lib/net10.0/Clc.Configuration.dll"
+        candidates = [
+            entry for entry in package.infolist()
+            if posixpath.normpath(entry.filename.replace("\\", "/")).casefold() == assembly_path.casefold()
+        ]
+        if len(candidates) != 1 or candidates[0].filename != assembly_path:
+            raise ValueError(f"Package must contain exactly one '{assembly_path}' entry with that spelling.")
+
+        reader = Path(__file__).resolve().parent / "PackageAssemblyValidator"
+        result = subprocess.run(
+            ["dotnet", "run", "--project", str(reader), "--configuration", "Release",
+             "-p:RestoreLockedMode=true", "--", expected_version, repository.get("commit", "")],
+            cwd=reader, input=package.read(candidates[0]),
+        )
+        if result.returncode:
+            raise ValueError(f"Failed to validate '{assembly_path}'.")
+
+    digest = hashlib.sha256(package_bytes).hexdigest()
+    checksum_path.write_text(f"{digest}  {package_path.name}\n", encoding="utf-8", newline="\n")
     return digest
 
 

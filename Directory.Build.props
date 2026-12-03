@@ -2,6 +2,8 @@
   <PropertyGroup>
     <Version Condition="'$(Version)' == ''">0.0.0-local</Version>
     <PackageVersion Condition="'$(PackageVersion)' == ''">$(Version)</PackageVersion>
+    <!-- Inherited by the test's nested no-build pack, scoped to repository projects. -->
+    <ArtifactsPath Condition="'$(ClcPackageSmokeDirectory)' != ''">$(MSBuildThisFileDirectory)$(ClcPackageSmokeDirectory)</ArtifactsPath>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
