@@ -313,7 +313,11 @@ dotnet test Clc.Configuration.slnx --configuration Release --no-build --no-resto
 bash scripts/test_package_consumer_versions.sh
 ```
 
-For a focused .NET 11 compatibility run, set `CLC_TEST_DOTNET11` to the full path of an isolated .NET 11 SDK's `dotnet` executable. After the .NET 10 Release build above, run the same test command with `--filter FullyQualifiedName~PublishedProcessesUseDeploymentLocalIdentity`. The isolated SDK publishes and runs the fixture apps.
+For a focused .NET 11 compatibility run, set `CLC_TEST_DOTNET11` to the full path of an isolated .NET 11 SDK's `dotnet` executable. After the .NET 10 Release build above, run the built tests directly with VSTest so the fixtures can select their own SDK.
+
+```sh
+dotnet vstest tests/Clc.Configuration.Tests/bin/Release/net10.0/Clc.Configuration.Tests.dll /TestCaseFilter:FullyQualifiedName~PublishedProcessesUseDeploymentLocalIdentity
+```
 
 ## License and NuGet package
 
