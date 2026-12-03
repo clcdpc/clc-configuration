@@ -43,6 +43,10 @@ internal static class PackageProcessHost
         switch (args)
         {
             case ["--discover-with-cp437", var name]:
+                if (Console.ReadLine() != "discover")
+                {
+                    return 2;
+                }
                 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
                 Console.OutputEncoding = Encoding.GetEncoding(437);
                 return ClcConfigurationCommandLine.TryHandle(["--clc-appdata-directory"], name, out var result) &&

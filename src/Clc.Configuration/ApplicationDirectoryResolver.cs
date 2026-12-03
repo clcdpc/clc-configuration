@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Reflection;
 using System.Text.Json;
 
@@ -18,20 +19,10 @@ internal static class ApplicationDirectoryResolver
 
     private static string GetDeploymentDirectory()
     {
-        // Managed hosts (including dotnet app.dll) supply the managed entry path.
-        // Apphosts can supply any invocation spelling. Full extraction also gives
-        // the entry assembly an on-disk Location, inside the shared cache.
-        var entry = Assembly.GetEntryAssembly();
-        if (entry is null)
+        var applicationBase = AppContext.BaseDirectory;
+        if (Assembly.GetEntryAssembly() is null)
         {
-            return AppContext.BaseDirectory;
-        }
-
-        var invocation = Environment.GetCommandLineArgs()[0];
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (Path.IsPathFullyQualified(invocation) && string.Equals(Path.GetFullPath(invocation), entry.Location, comparison))
-        {
-            return AppContext.BaseDirectory;
+            return applicationBase;
         }
 
         var executable = Environment.ProcessPath;
@@ -39,7 +30,52 @@ internal static class ApplicationDirectoryResolver
         {
             throw new InvalidOperationException("Unable to locate the deployed application executable.");
         }
-        return Path.GetDirectoryName(Path.GetFullPath(executable))!;
+
+        executable = Path.GetFullPath(executable);
+        var executableDirectory = Path.GetDirectoryName(executable)!;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(executableDirectory, Path.TrimEndingDirectorySeparator(applicationBase), comparison))
+        {
+            return applicationBase;
+        }
+
+        return IsBundle(executable) ? executableDirectory : applicationBase;
+    }
+
+    private static bool IsBundle(string executable)
+    {
+        // SDK apphosts store the bundle header offset immediately before this marker.
+        // https://github.com/dotnet/runtime/blob/v10.0.0/src/installer/managed/Microsoft.NET.HostModel/Bundle/Bundler.cs
+        ReadOnlySpan<byte> signature =
+        [
+            0x8b, 0x12, 0x02, 0xb9, 0x6a, 0x61, 0x20, 0x38,
+            0x72, 0x7b, 0x93, 0x02, 0x14, 0xd7, 0xa0, 0x32,
+            0x13, 0xf5, 0xb9, 0xe6, 0xef, 0xae, 0x33, 0x18,
+            0xee, 0x3b, 0x2d, 0xce, 0x24, 0xb3, 0x6a, 0xae
+        ];
+        using var file = new FileStream(executable, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        Span<byte> buffer = stackalloc byte[4096];
+        var overlap = sizeof(long) + signature.Length - 1;
+        var retained = 0;
+        while (true)
+        {
+            var count = file.ReadAtLeast(buffer[retained..], buffer.Length - retained, false);
+            var chunk = buffer[..(retained + count)];
+            var marker = chunk.Length < overlap + 1 ? -1 : chunk[sizeof(long)..].IndexOf(signature);
+            if (marker >= 0)
+            {
+                var headerOffset = BinaryPrimitives.ReadInt64LittleEndian(chunk[marker..]);
+                return headerOffset > file.Position - chunk.Length + marker + overlap &&
+                    headerOffset < file.Length;
+            }
+            if (chunk.Length < buffer.Length)
+            {
+                return false;
+            }
+
+            chunk[^overlap..].CopyTo(buffer);
+            retained = overlap;
+        }
     }
 
     private static string? ReadOverride(string path)

@@ -143,7 +143,7 @@ dotnet "<publish directory>/MyApplication.dll" --clc-appdata-directory
 
 The exact, case-sensitive standalone flag prints only the absolute application data directory plus a newline on stdout and exits successfully. It reads only the optional application-local identity file and works from any current directory before operational configuration is provisioned. Discovery does not start the host, read the operational file, initialize logging, or create directories. Extra arguments, duplicate flags, or `=value` / `:value` forms produce a fixed stderr message and exit code `2`; an unreadable or invalid identity file or path resolution failure produces a redacted stderr diagnostic and exit code `1`. Other arguments are untouched and return `false` so the app can continue normally. The library never calls `Environment.Exit`.
 
-Redirected discovery stdout uses UTF-8 without a BOM, including on Windows with an OEM console code page. An interactive console or explicitly supplied `TextWriter` uses its own encoding. If that encoding cannot represent the complete path, discovery writes a redacted diagnostic to stderr and returns `1`.
+Redirected discovery stdout uses UTF-8 without a BOM, including on Windows with an OEM console code page. An interactive console or explicitly supplied `TextWriter` uses its own encoding. If that encoding cannot represent the complete path or the stdout pipe is disconnected, discovery writes a redacted diagnostic to stderr and returns `1`.
 
 PowerShell 7 and Windows PowerShell 5.1 can capture a native command with the following scoped UTF-8 decoder. Applications using `ProcessStartInfo` can instead set `StandardOutputEncoding` to UTF-8 before starting the process.
 
@@ -312,6 +312,8 @@ dotnet build Clc.Configuration.slnx --configuration Release --no-restore
 dotnet test Clc.Configuration.slnx --configuration Release --no-build --no-restore
 bash scripts/test_package_consumer_versions.sh
 ```
+
+For a focused .NET 11 compatibility run, set `CLC_TEST_DOTNET11` to the full path of an isolated .NET 11 SDK's `dotnet` executable and `DOTNET_ROOT` to its directory. After the .NET 10 Release build above, run the same test command with `--filter FullyQualifiedName~PublishedProcessesUseDeploymentLocalIdentity`. The isolated SDK publishes and runs the fixture apps.
 
 ## License and NuGet package
 

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Clc.Configuration;
@@ -70,9 +71,7 @@ public static class ClcConfigurationCommandLine
         {
             if (standardOutput is null && Console.IsOutputRedirected)
             {
-                var bytes = new UTF8Encoding(false, true).GetBytes(directory + Environment.NewLine);
-                using var stdout = Console.OpenStandardOutput();
-                stdout.Write(bytes);
+                WriteRedirectedOutput(new UTF8Encoding(false, true).GetBytes(directory + Environment.NewLine));
             }
             else
             {
@@ -96,4 +95,50 @@ public static class ClcConfigurationCommandLine
         }
         return true;
     }
+
+    private static void WriteRedirectedOutput(byte[] bytes)
+    {
+        // Console streams suppress broken-pipe errors. Write to the inherited handle
+        // so a failed delivery can be reported and the handle and its offset stay shared.
+        if (OperatingSystem.IsWindows())
+        {
+            const int standardOutput = -11;
+            if (!WriteFile(GetStdHandle(standardOutput), bytes, bytes.Length, out var written, 0) ||
+                written != bytes.Length)
+            {
+                throw new IOException("Unable to write redirected stdout.");
+            }
+            return;
+        }
+
+        const int standardOutputDescriptor = 1;
+        const int interrupted = 4; // EINTR on Unix
+        while (bytes.Length > 0)
+        {
+            var written = Write(standardOutputDescriptor, bytes, (nuint)bytes.Length);
+            if (written == -1 && Marshal.GetLastPInvokeError() == interrupted)
+            {
+                continue;
+            }
+            if (written <= 0)
+            {
+                throw new IOException("Unable to write redirected stdout.");
+            }
+            if (written == bytes.Length)
+            {
+                return;
+            }
+            bytes = bytes[(int)written..];
+        }
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern nint GetStdHandle(int handle);
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WriteFile(nint handle, byte[] buffer, int count, out int written, nint overlapped);
+
+    [DllImport("libc", EntryPoint = "write", SetLastError = true)]
+    private static extern nint Write(int descriptor, byte[] buffer, nuint count);
 }

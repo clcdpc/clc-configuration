@@ -104,19 +104,41 @@ public sealed class ApplicationPathsAndCommandLineTests
         Assert.Equal("Unable to write the application data directory." + Environment.NewLine, error.ToString());
     }
 
-    [Fact]
-    public async Task RedirectedDiscoveryWritesExactUtf8BytesWithLegacyConsoleEncoding()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RedirectedDiscoveryWritesExactUtf8BytesOrReportsDisconnectedPipe(bool disconnect)
     {
         const string name = "clc-中文😀";
         var info = PackageProcessHost.CreateStartInfo(["--discover-with-cp437", name]);
+        info.RedirectStandardInput = true;
         info.RedirectStandardOutput = true;
         info.RedirectStandardError = true;
         using var process = Process.Start(info)!;
         using var bytes = new MemoryStream();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var stdout = process.StandardOutput.BaseStream.CopyToAsync(bytes, timeout.Token);
+        var stdout = Task.CompletedTask;
+        if (disconnect)
+        {
+            process.StandardOutput.Dispose();
+        }
+        else
+        {
+            stdout = process.StandardOutput.BaseStream.CopyToAsync(bytes, timeout.Token);
+        }
+
+        // The child waits until the parent has closed the pipe or started reading.
+        await process.StandardInput.WriteLineAsync("discover".AsMemory(), timeout.Token);
+        process.StandardInput.Close();
         var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
         await Task.WhenAll(stdout, stderr, process.WaitForExitAsync(timeout.Token));
+
+        if (disconnect)
+        {
+            Assert.Equal(1, process.ExitCode);
+            Assert.Equal("Unable to write the application data directory." + Environment.NewLine, await stderr);
+            return;
+        }
 
         Assert.Equal(0, process.ExitCode);
         Assert.Empty(await stderr);
