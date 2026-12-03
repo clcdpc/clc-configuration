@@ -115,7 +115,7 @@ builder.AddClcConfigurationWithBootstrap(ApplicationDirectoryName);
 // builder.AddClcConfigurationWithBootstrap(ApplicationDirectoryName, "templates/example.json");
 ```
 
-If the effective deployment's `Config/application.json` does not exist, the helper creates the directory as needed and copies `<ContentRootPath>/config/example.json` byte for byte to a unique temporary file in `Config`. It closes the copy before publishing it at the final path without overwriting. On Unix this step requires a filesystem that supports hard links. An interruption during copying can leave a temporary file. The next attempt uses a fresh name. An existing operational file can be loaded independently of the example.
+The helper reads and validates the operational `Config/application.json` first. Unreadable or invalid configuration reports the operational path and its failure reason. A directory or dangling link at that path reports `UnreadableFile`. Only when the operational file is genuinely missing does the helper create the directory and copy `<ContentRootPath>/config/example.json` byte for byte to a unique temporary file in `Config`. It closes the copy before publishing it at the final path without overwriting. On Unix this step requires a filesystem that supports hard links. An interruption during copying can leave a temporary file. The next attempt uses a fresh name.
 
 A successful copy **always throws `ClcConfigurationException` with `Reason == ConfigurationCreated`** to stop startup, even if the example has no placeholders. Edit the created file with deployment values, review its permissions, then restart. On subsequent calls, the helper rejects any literal, case-sensitive `REPLACE_ME` substring in the decoded file text, including comments, keys, and connection strings, with `Reason == UnreplacedPlaceholder`. This is a simple marker check, not application-specific validation or secret detection. The existing `AddClcConfiguration` and hostless reader do not enable it.
 
@@ -155,7 +155,7 @@ Use a known command-capable application version, not an older binary that may ig
 
 ## Provider behavior
 
-The selected ProgramData `application.json` is read once during initialization and parsed into an in-memory startup snapshot with no file watcher or reload. Its keys are authoritative. Existing application configuration providers are cleared, including `appsettings*.json`, environment variables, command-line application values, and providers previously added to the builder. Values for these hosting listener controls are retained from the builder as a lower-precedence source, so an `application.json` entry with the same key remains authoritative:
+The selected ProgramData `application.json` is read once during initialization and parsed into an in-memory startup snapshot with no file watcher or reload. The snapshot preserves .NET JSON configuration lookup and binding semantics, including case-insensitive keys, arrays, empty objects, and explicit nulls. Its keys are authoritative. Existing application configuration providers are cleared, including `appsettings*.json`, environment variables, command-line application values, and providers previously added to the builder. Values for these hosting listener controls are retained from the builder as a lower-precedence source, so an `application.json` entry with the same key remains authoritative:
 
 - `urls`
 - `http_ports`
