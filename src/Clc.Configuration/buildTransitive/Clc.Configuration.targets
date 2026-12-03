@@ -12,7 +12,8 @@
       <_ClcOperationalConfiguration Remove="@(_ClcOperationalConfiguration)" />
       <!-- Check source and output names: linking or renaming must not hide application.json. -->
       <_ClcOperationalConfiguration Include="@(ResolvedFileToPublish)"
-        Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.Identity)', '$(_ClcOperationalNamePattern)')) Or $([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '$(_ClcOperationalNamePattern)'))" />
+        Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.Identity)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant)) Or
+                   $([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant))" />
     </ItemGroup>
     <Error Condition="'@(_ClcOperationalConfiguration)' != ''"
            Code="CLC_CONFIG001"
@@ -23,8 +24,8 @@
           BeforeTargets="_ComputeResolvedFilesToPublishTypes"
           Condition="'$(ClcConfigurationValidatePublish)' != 'false'">
     <Error Condition="'%(ResolvedFileToPublish.CopyToPublishDirectory)' != 'Never' And
-                      ($([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.Identity)', '$(_ClcOperationalNamePattern)')) Or
-                       $([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '$(_ClcOperationalNamePattern)')))"
+                      ($([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.Identity)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant)) Or
+                       $([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant)))"
            Code="CLC_CONFIG001"
            Text="$(_ClcPublishError) %(ResolvedFileToPublish.RelativePath)." />
   </Target>

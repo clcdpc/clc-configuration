@@ -4,7 +4,8 @@ namespace Clc.Configuration;
 
 /// <summary>Loads application configuration from the CLC ProgramData convention.</summary>
 /// <remarks>Startup and bootstrap resolve the optional nested ClcConfiguration.ApplicationDirectoryName
-/// from appsettings.json in AppContext.BaseDirectory before accessing the operational configuration.
+/// from deployment-local appsettings.json before accessing the operational configuration.
+/// Single-file deployments use the directory containing the deployed executable, including when .NET extracts the bundle.
 /// Each replacement applies the new snapshot over the builder's original hosting listener defaults.</remarks>
 public static class ClcConfigurationBuilderExtensions
 {

@@ -14,7 +14,8 @@ public static class ClcConfigurationCommandLine
     /// <returns>True when the discovery command was handled, including failures; otherwise false.</returns>
     /// <remarks>
     /// Call before logging, host construction, or other startup work, and return exitCode when true.
-    /// Reads the optional directory name from appsettings.json in AppContext.BaseDirectory before resolving paths.
+    /// Reads the optional directory name from deployment-local appsettings.json before resolving paths.
+    /// Single-file deployments use the directory containing the deployed executable, including when .NET extracts the bundle.
     /// The library never exits the process. Unrelated arguments are neither changed nor validated.
     /// </remarks>
     public static bool TryHandle(

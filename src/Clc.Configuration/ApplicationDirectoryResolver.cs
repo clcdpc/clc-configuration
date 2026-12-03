@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 
 namespace Clc.Configuration;
@@ -8,11 +9,23 @@ internal static class ApplicationDirectoryResolver
     internal static ClcApplicationPaths Resolve(string defaultName, string? baseDirectory = null, string? programDataRoot = null)
     {
         ClcApplicationPaths.ValidateApplicationDirectoryName(defaultName);
-        var path = Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "appsettings.json");
+        var path = Path.Combine(baseDirectory ?? GetDeploymentDirectory(), "appsettings.json");
         var name = ReadOverride(path) ?? defaultName;
         return programDataRoot is null
             ? ClcApplicationPaths.Resolve(name)
             : ClcApplicationPaths.Resolve(name, programDataRoot);
+    }
+
+    private static string GetDeploymentDirectory()
+    {
+        // CoreCLR reports the bundle executable as argument zero for single-file apps,
+        // including full extraction. For folder deployments it reports the managed DLL.
+        var entryPath = Environment.GetCommandLineArgs()[0];
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return Path.IsPathFullyQualified(entryPath) && string.Equals(entryPath, Environment.ProcessPath, comparison)
+            && Assembly.GetEntryAssembly() is not null
+            ? Path.GetDirectoryName(entryPath)!
+            : AppContext.BaseDirectory;
     }
 
     private static string? ReadOverride(string path)
