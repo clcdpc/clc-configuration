@@ -841,9 +841,13 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
         internal ClcApplicationPaths ResolvePaths(string applicationDirectoryName) =>
             ClcApplicationPaths.Resolve(applicationDirectoryName, Path.Combine(root, "appdata"));
 
-        internal IHostApplicationBuilder CreateBuilder(bool web = false) => web
-            ? WebApplication.CreateBuilder(new WebApplicationOptions { Args = [], ContentRootPath = ContentRoot })
-            : Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = [], ContentRootPath = ContentRoot });
+        internal IHostApplicationBuilder CreateBuilder(bool web = false)
+        {
+            string[] args = ["--hostBuilder:reloadConfigOnChange=false"];
+            return web
+                ? WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, ContentRootPath = ContentRoot })
+                : Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = ContentRoot });
+        }
 
         internal void WriteExample(string json)
         {

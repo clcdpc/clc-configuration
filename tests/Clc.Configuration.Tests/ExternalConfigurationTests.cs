@@ -607,7 +607,7 @@ public sealed class ExternalConfigurationTests
         {
             EnvironmentName = "Development",
             ContentRootPath = contentRoot,
-            Args = args ?? []
+            Args = ["--hostBuilder:reloadConfigOnChange=false", .. (args ?? [])]
         });
     }
 
