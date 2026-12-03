@@ -130,28 +130,26 @@ public sealed partial class PackageConsumerTests
         File.WriteAllText(Path.Combine(root, "owner's example.json"), "{}");
         var staging = Path.Combine(root, "staging");
         var output = Path.Combine(root, "output");
-        foreach (var (destination, exclude, rejected) in new[]
+        foreach (var (destination, exclude) in new[]
         {
-            ("nested/Application.Json", false, true),
-            ("nested/Application.Json.", false, OperatingSystem.IsWindows()),
-            ("nested/Application.Json", true, false)
+            ("nested/Application.Json", false),
+            ("nested/Application.Json.", false),
+            ("nested/Application.Json", true)
         })
         {
             var result = await RunDotnetAsync(root, ["build", project, "-p:DeployOnBuild=true",
                 "-p:WebPublishMethod=FileSystem", $"-p:PublishUrl={output}",
                 $"-p:PublishIntermediateOutputPath={staging}{Path.DirectorySeparatorChar}",
-                $"-p:FixtureDestination={destination}", $"-p:ExcludeFixture={exclude}"], cache, rejected ? 1 : 0);
-            if (rejected)
+                $"-p:FixtureDestination={destination}", $"-p:ExcludeFixture={exclude}"], cache, exclude ? 0 : 1);
+            if (exclude)
             {
-                Assert.Contains("CLC_CONFIG001", result.StandardOutput + result.StandardError);
+                Assert.Equal("{}", File.ReadAllText(Path.Combine(output, "nested", "owner's example.json")));
             }
             else
             {
-                Assert.Equal("{}", File.ReadAllText(Path.Combine(output, "nested", "owner's example.json")));
-                if (!exclude)
-                {
-                    Assert.Equal("{}", File.ReadAllText(Path.Combine(output, destination)));
-                }
+                Assert.Contains("CLC_CONFIG001", result.StandardOutput + result.StandardError);
+                Assert.False(File.Exists(Path.Combine(staging, destination)));
+                Assert.False(File.Exists(Path.Combine(output, destination)));
             }
             Assert.False(File.Exists(Path.Combine(staging, "nested", "Application.Json")));
             Assert.False(File.Exists(Path.Combine(output, "nested", "Application.Json")));

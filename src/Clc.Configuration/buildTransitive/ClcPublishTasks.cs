@@ -12,20 +12,25 @@ public sealed class ClcValidatePublishFiles : Task
 
     public bool CheckOriginalItemSpec { get; set; }
     public bool CopyToFileSystem { get; set; }
+    public bool RebuildDestinationFileName { get; set; }
 
     public override bool Execute() =>
-        Validate(Files, DestinationMetadata, CheckOriginalItemSpec, CopyToFileSystem, Log);
+        Validate(Files, DestinationMetadata, CheckOriginalItemSpec, CopyToFileSystem, RebuildDestinationFileName, Log);
 
     internal static bool Validate(ITaskItem[] files, string destinationMetadata, bool checkOriginalItemSpec,
-        bool copyToFileSystem, TaskLoggingHelper log)
+        bool copyToFileSystem, bool rebuildDestinationFileName, TaskLoggingHelper log)
     {
         var windows = Path.DirectorySeparatorChar == '\\';
         foreach (var file in files)
         {
             var destination = file.GetMetadata(destinationMetadata);
-            if (IsOperationalName(file.ItemSpec, windows) ||
-                (checkOriginalItemSpec && IsOperationalName(file.GetMetadata("OriginalItemSpec"), windows)) ||
-                IsOperationalName(destination, windows && copyToFileSystem))
+            var destinationName = GetFileName(destination, windows && copyToFileSystem);
+            if (IsOperationalName(GetFileName(file.ItemSpec, windows)) ||
+                (checkOriginalItemSpec && IsOperationalName(GetFileName(file.GetMetadata("OriginalItemSpec"), windows))) ||
+                IsOperationalName(destinationName) ||
+                // FileSystemPublish copies staged files using %(Filename)%(Extension).
+                (rebuildDestinationFileName && IsOperationalName(
+                    Path.GetFileNameWithoutExtension(destinationName) + Path.GetExtension(destinationName))))
             {
                 log.LogError(null, "CLC_CONFIG001", null, null, 0, 0, 0, 0,
                     "Operational application.json must remain outside publish output. " +
@@ -36,20 +41,20 @@ public sealed class ClcValidatePublishFiles : Task
         return true;
     }
 
-    private static bool IsOperationalName(string path, bool normalizeWindowsFileName)
+    private static string GetFileName(string path, bool normalizeWindowsFileName)
     {
         var fileName = path.Substring(Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\')) + 1);
         // Windows regular filesystem paths drop trailing spaces and periods.
-        if (normalizeWindowsFileName)
-        {
-            fileName = fileName.TrimEnd(' ', '.');
-        }
-        return string.Equals(fileName, "application.json", StringComparison.OrdinalIgnoreCase);
+        return normalizeWindowsFileName ? fileName.TrimEnd(' ', '.') : fileName;
     }
+
+    private static bool IsOperationalName(string fileName) =>
+        string.Equals(fileName, "application.json", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed class GenerateBundle : Microsoft.NET.Build.Tasks.GenerateBundle
 {
     public override bool Execute() =>
-        ClcValidatePublishFiles.Validate(FilesToBundle, "RelativePath", false, false, Log) && base.Execute();
+        ClcValidatePublishFiles.Validate(FilesToBundle, "RelativePath", checkOriginalItemSpec: false,
+            copyToFileSystem: false, rebuildDestinationFileName: false, log: Log) && base.Execute();
 }

@@ -42,7 +42,12 @@
   <Target Name="ClcConfigurationValidatePublishProfile"
           BeforeTargets="_CopyFilesToPublishIntermediateOutputPath"
           Condition="'$(ClcConfigurationValidatePublish)' != 'false' And '@(DotNetPublishFiles)' != ''">
-    <ClcValidatePublishFiles Files="@(DotNetPublishFiles)" DestinationMetadata="DestinationRelativePath" CopyToFileSystem="true" />
+    <PropertyGroup>
+      <_ClcFileSystemProfile>false</_ClcFileSystemProfile>
+      <_ClcFileSystemProfile Condition="'$(PublishProtocol)' == 'FileSystem'">true</_ClcFileSystemProfile>
+    </PropertyGroup>
+    <ClcValidatePublishFiles Files="@(DotNetPublishFiles)" DestinationMetadata="DestinationRelativePath"
+                             CopyToFileSystem="true" RebuildDestinationFileName="$(_ClcFileSystemProfile)" />
   </Target>
 
   <!-- BeforeTargets peers can run in any import order. Validate the parameters at the SDK task boundary. -->
