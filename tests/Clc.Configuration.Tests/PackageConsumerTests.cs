@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Reflection;
 using System.Security.Cryptography;
-using System.Text;
+using System.Text.Json;
 using System.Xml.Linq;
 
 namespace Clc.Configuration.Tests;
@@ -88,6 +88,13 @@ public sealed partial class PackageConsumerTests
                     Console.WriteLine(probe.GetClcApplicationPaths().ApplicationDataDirectory);
                     Console.WriteLine(probe.Configuration["Deployment"]);
                     return 0;
+                }
+
+                if (args is ["--probe-process-output"])
+                {
+                    Console.Write(new string('o', 128 * 1024));
+                    Console.Error.Write(new string('e', 128 * 1024));
+                    return 17;
                 }
 
                 if (args.Length != 0)
@@ -193,13 +200,8 @@ public sealed partial class PackageConsumerTests
     {
         using var temporaryDirectory = new TemporaryDirectory();
 
-        var packageFeed = Directory.CreateDirectory(Path.Combine(temporaryDirectory.Path, "feed")).FullName;
-        var packageCache = Path.Combine(temporaryDirectory.Path, "nuget-cache");
         var consumerDirectory = Directory.CreateDirectory(Path.Combine(temporaryDirectory.Path, "consumer")).FullName;
-
         var configuration = GetBuildConfiguration();
-        var repositoryRoot = FindRepositoryRoot();
-        var libraryProject = Path.Combine(repositoryRoot, "src", "Clc.Configuration", "Clc.Configuration.csproj");
         var expectedPackageVersion = ResolvePackageVersion();
         CopyConsumerProject(consumerDirectory, expectedPackageVersion);
         var applicationDirectoryName = $"clc-package-consumer-{Guid.NewGuid():N}";
@@ -207,61 +209,12 @@ public sealed partial class PackageConsumerTests
         Assert.False(Directory.Exists(paths.ApplicationDataDirectory));
         File.WriteAllText(Path.Combine(consumerDirectory, "Program.cs"),
             FixtureConsumerProgram.Replace("APPLICATION_DIRECTORY_NAME_PLACEHOLDER", applicationDirectoryName));
-        Assert.Equal(expectedPackageVersion, GetConsumerPackageVersion(consumerDirectory));
         var consumerProject = Path.Combine(consumerDirectory, "Clc.Configuration.Consumer.csproj");
         File.WriteAllText(Path.Combine(consumerDirectory, "appsettings.json"), "{}");
         File.WriteAllText(Path.Combine(consumerDirectory, "appsettings.Production.json"),
             """{"ClcConfiguration":{"ApplicationDirectoryName":"wrong-environment-file"}}""");
-        var sources = WritePackageSources(temporaryDirectory.Path, packageFeed);
-
-        await RunDotnetAsync(
-            repositoryRoot,
-            [
-                "pack", libraryProject, "--configuration", configuration, "--no-build", "--no-restore", "--output", packageFeed,
-                $"-p:Version={expectedPackageVersion}", $"-p:PackageVersion={expectedPackageVersion}"
-            ],
-            packageCache);
-
-        Assert.False(Directory.Exists(packageCache));
-        await RunDotnetAsync(
-            consumerDirectory,
-            [
-                "restore", consumerProject, "--configfile", sources, "--packages", packageCache,
-                $"-p:Version={expectedPackageVersion}", $"-p:PackageVersion={expectedPackageVersion}"
-            ],
-            packageCache);
-
-        var packagePath = Assert.Single(Directory.GetFiles(packageFeed, "*.nupkg"));
-        Assert.Equal(expectedPackageVersion, GetPackageMetadataValue(packagePath, "version"));
-        Assert.Equal("Clc.Configuration", GetPackageMetadataValue(packagePath, "id"));
-        Assert.Equal("Central Library Consortium", GetPackageMetadataValue(packagePath, "authors"));
-
-        using (var package = ZipFile.OpenRead(packagePath))
-        {
-            var metadata = GetPackageMetadata(package);
-            var license = metadata.Elements().Single(element => element.Name.LocalName == "license");
-            Assert.Equal("expression", (string?)license.Attribute("type"));
-            Assert.Equal("MIT", license.Value);
-            Assert.Equal(
-                "https://github.com/clcdpc/clc-configuration",
-                (string?)metadata.Elements().Single(element => element.Name.LocalName == "repository").Attribute("url"));
-            Assert.Equal("git", (string?)metadata.Elements().Single(element => element.Name.LocalName == "repository").Attribute("type"));
-            Assert.Equal("README.md", metadata.Elements().Single(element => element.Name.LocalName == "readme").Value);
-            Assert.NotNull(package.GetEntry("README.md"));
-            Assert.NotNull(package.GetEntry("LICENSE"));
-        }
-
-        var cachedAssemblyPath = Path.Combine(
-            packageCache,
-            "clc.configuration",
-            expectedPackageVersion.ToLowerInvariant(),
-            "lib",
-            "net10.0",
-            "Clc.Configuration.dll");
-        Assert.True(File.Exists(cachedAssemblyPath), "Restore did not install the package in the isolated cache.");
-        Assert.Equal(
-            GetPackedAssemblyHash(packagePath),
-            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cachedAssemblyPath))));
+        var (_, packageCache) = await RestorePackedConsumerAsync(
+            temporaryDirectory.Path, consumerProject, expectedPackageVersion);
 
         await RunDotnetAsync(
             consumerDirectory,
@@ -271,8 +224,7 @@ public sealed partial class PackageConsumerTests
             ],
             packageCache);
 
-        // Publish and invoke the actual package-backed binary, not dotnet run. This also
-        // runs in CI on both Windows and Linux, before any conventional file exists.
+        // Run discovery from the published fixture before any conventional file exists.
         var publishDirectory = Path.Combine(temporaryDirectory.Path, "published consumer");
         await RunDotnetAsync(
             consumerDirectory,
@@ -322,6 +274,129 @@ public sealed partial class PackageConsumerTests
         var output = runResult.StandardOutput + runResult.StandardError;
         Assert.Contains("Loaded packed test settings and started an isolated host.", output);
         Assert.DoesNotContain("SECRET", output);
+
+        var captured = await RunDotnetAsync(
+            temporaryDirectory.Path, [assembly, "--probe-process-output"], packageCache, expectedExitCode: 17);
+        Assert.Equal(new string('o', 128 * 1024), captured.StandardOutput);
+        Assert.Equal(new string('e', 128 * 1024), captured.StandardError);
+    }
+
+    [Fact]
+    public async Task ShippedWebSamplePublishesAndDiscoversItsApplicationDirectory()
+    {
+        using var temporaryDirectory = new TemporaryDirectory();
+        var version = ResolvePackageVersion();
+        var configuration = GetBuildConfiguration();
+        var consumerDirectory = Directory.CreateDirectory(Path.Combine(temporaryDirectory.Path, "sample")).FullName;
+        const string projectName = "Clc.Configuration.Consumer";
+        var template = Path.Combine(FindRepositoryRoot(), "samples", projectName);
+        var consumerProject = Path.Combine(consumerDirectory, projectName + ".csproj");
+        File.Copy(Path.Combine(template, projectName + ".csproj"), consumerProject);
+        File.Copy(Path.Combine(template, "Program.cs"), Path.Combine(consumerDirectory, "Program.cs"));
+
+        var (packagePath, packageCache) = await RestorePackedConsumerAsync(temporaryDirectory.Path, consumerProject, version);
+        var publishDirectory = Path.Combine(temporaryDirectory.Path, "published sample");
+        await RunDotnetAsync(consumerDirectory,
+            ["build", consumerProject, "--configuration", configuration, "--no-restore",
+             $"-p:Version={version}", $"-p:PackageVersion={version}"], packageCache);
+        await RunDotnetAsync(consumerDirectory,
+            ["publish", consumerProject, "--configuration", configuration, "--no-build", "--no-restore",
+             "--output", publishDirectory, $"-p:Version={version}", $"-p:PackageVersion={version}"], packageCache);
+        using (var publishedAssembly = File.OpenRead(Path.Combine(publishDirectory, "Clc.Configuration.dll")))
+        {
+            Assert.Equal(GetPackedAssemblyHash(packagePath), Convert.ToHexString(SHA256.HashData(publishedAssembly)));
+        }
+
+        // Stamp a unique deployment name to keep discovery clear of existing application directories.
+        var name = $"clc-web-sample-{Guid.NewGuid():N}";
+        var settingsPath = Path.Combine(publishDirectory, "appsettings.json");
+        var settings = JsonSerializer.Serialize(new { ClcConfiguration = new { ApplicationDirectoryName = name } });
+        File.WriteAllText(settingsPath, settings);
+        var paths = ClcApplicationPaths.Resolve(name);
+        Assert.False(Path.Exists(paths.ApplicationDataDirectory));
+        var filesBefore = Directory.GetFiles(publishDirectory, "*", SearchOption.AllDirectories).Order().ToArray();
+
+        var discovery = await RunDotnetAsync(temporaryDirectory.Path,
+            [Path.Combine(publishDirectory, projectName + ".dll"), "--clc-appdata-directory"], packageCache);
+        Assert.Equal(paths.ApplicationDataDirectory + Environment.NewLine, discovery.StandardOutput);
+        Assert.Empty(discovery.StandardError);
+        Assert.False(Path.Exists(paths.ApplicationDataDirectory));
+        Assert.Equal(settings, File.ReadAllText(settingsPath));
+        Assert.Equal(filesBefore, Directory.GetFiles(publishDirectory, "*", SearchOption.AllDirectories).Order().ToArray());
+    }
+
+    [Fact]
+    public async Task PackedNuGetPackagePreservesVersionHandoff()
+    {
+        var version = ResolvePackageVersion();
+        using var temporaryDirectory = new TemporaryDirectory();
+        var consumerProject = Path.Combine(temporaryDirectory.Path, "VersionConsumer.csproj");
+        File.WriteAllText(consumerProject, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="Clc.Configuration" Version="$(PackageVersion)" />
+              </ItemGroup>
+            </Project>
+            """);
+        var (packagePath, packageCache) = await RestorePackedConsumerAsync(temporaryDirectory.Path, consumerProject, version);
+        Assert.Equal($"Clc.Configuration.{version}.nupkg", Path.GetFileName(packagePath));
+
+        using (var package = ZipFile.OpenRead(packagePath))
+        {
+            var metadata = GetPackageMetadata(package);
+            var ns = metadata.Name.Namespace;
+            Assert.Equal(version, (string?)metadata.Element(ns + "version"));
+            Assert.Equal("Clc.Configuration", (string?)metadata.Element(ns + "id"));
+            Assert.Equal("Central Library Consortium", (string?)metadata.Element(ns + "authors"));
+            var license = metadata.Element(ns + "license")!;
+            Assert.Equal("expression", (string?)license.Attribute("type"));
+            Assert.Equal("MIT", license.Value);
+            var repository = metadata.Element(ns + "repository")!;
+            Assert.Equal("https://github.com/clcdpc/clc-configuration", (string?)repository.Attribute("url"));
+            Assert.Equal("git", (string?)repository.Attribute("type"));
+            Assert.Equal("README.md", (string?)metadata.Element(ns + "readme"));
+            Assert.NotNull(package.GetEntry("README.md"));
+            Assert.NotNull(package.GetEntry("LICENSE"));
+        }
+
+        var assemblyPath = Path.Combine(
+            packageCache, "clc.configuration", version.ToLowerInvariant(), "lib", "net10.0", "Clc.Configuration.dll");
+        Assert.True(File.Exists(assemblyPath), "Restore did not install the package in the isolated cache.");
+        Assert.Equal(typeof(ClcApplicationPaths).Assembly.GetName().FullName, AssemblyName.GetAssemblyName(assemblyPath).FullName);
+        Assert.Equal(version, FileVersionInfo.GetVersionInfo(assemblyPath).ProductVersion?.Split('+')[0]);
+        using var installedAssembly = File.OpenRead(assemblyPath);
+        Assert.Equal(GetPackedAssemblyHash(packagePath), Convert.ToHexString(SHA256.HashData(installedAssembly)));
+    }
+
+    private static async Task<(string PackagePath, string PackageCache)> RestorePackedConsumerAsync(
+        string temporaryRoot, string consumerProject, string version)
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var globalJson = Path.Combine(temporaryRoot, "global.json");
+        File.Copy(Path.Combine(repositoryRoot, "global.json"), globalJson);
+        var packageFeed = Directory.CreateDirectory(Path.Combine(temporaryRoot, "feed")).FullName;
+        var packageCache = Path.Combine(temporaryRoot, "nuget-cache");
+        var sources = WritePackageSources(temporaryRoot, packageFeed);
+        var libraryProject = Path.Combine(repositoryRoot, "src", "Clc.Configuration", "Clc.Configuration.csproj");
+        await RunDotnetAsync(repositoryRoot,
+            ["pack", libraryProject, "--configuration", GetBuildConfiguration(), "--no-build", "--no-restore", "--output", packageFeed,
+             $"-p:Version={version}", $"-p:PackageVersion={version}"], packageCache);
+
+        Assert.False(Directory.Exists(packageCache));
+        var consumerDirectory = Path.GetDirectoryName(consumerProject)!;
+        await RunDotnetAsync(consumerDirectory,
+            ["restore", consumerProject, "--configfile", sources, "--packages", packageCache,
+             $"-p:Version={version}", $"-p:PackageVersion={version}"], packageCache);
+        using var assets = JsonDocument.Parse(File.ReadAllText(Path.Combine(consumerDirectory, "obj", "project.assets.json")));
+        var reference = assets.RootElement.GetProperty("project").GetProperty("frameworks").GetProperty("net10.0")
+            .GetProperty("dependencies").GetProperty("Clc.Configuration");
+        Assert.Equal($"[{version}, )", reference.GetProperty("version").GetString());
+        var library = assets.RootElement.GetProperty("libraries").GetProperty($"Clc.Configuration/{version}");
+        Assert.Equal("package", library.GetProperty("type").GetString());
+        return (Assert.Single(Directory.GetFiles(packageFeed, "*.nupkg")), packageCache);
     }
 
     private static async Task VerifySideBySideDeployments(string workingDirectory, string publishedAssembly,
@@ -403,29 +478,61 @@ public sealed partial class PackageConsumerTests
             process.StartInfo.ArgumentList.Add(argument);
         }
 
-        Assert.True(process.Start(), "Could not start the dotnet process.");
-        var standardOutput = new StringBuilder();
-        var standardError = new StringBuilder();
-        var outputTask = ReadToEndAsync(process.StandardOutput, standardOutput);
-        var errorTask = ReadToEndAsync(process.StandardError, standardError);
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        try
-        {
-            await process.WaitForExitAsync(timeout.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            process.Kill(entireProcessTree: true);
-            await process.WaitForExitAsync();
-            throw new TimeoutException("The package consumer process did not exit within three minutes.");
-        }
-        await Task.WhenAll(outputTask, errorTask);
-
-        var result = new ProcessResult(process.ExitCode, standardOutput.ToString(), standardError.ToString());
+        var result = await CapturePackageProcessAsync(process, expectedExitCode, timeout.Token);
         Assert.True(
             result.ExitCode == expectedExitCode,
             $"dotnet {string.Join(' ', arguments)} exited with {result.ExitCode}.{Environment.NewLine}{result.StandardOutput}{result.StandardError}");
         return result;
+    }
+
+    private static async Task<ProcessResult> CapturePackageProcessAsync(
+        Process process, int expectedExitCode, CancellationToken timeout)
+    {
+        var launch = PackageProcessHost.Wrap(process.StartInfo);
+        using var job = PackageProcessHost.CreateWindowsJob();
+        Assert.True(process.Start(), "Could not start the package process host.");
+        var outputTask = process.StandardOutput.ReadToEndAsync(timeout);
+        var errorTask = process.StandardError.ReadToEndAsync(timeout);
+        Task captured = Task.WhenAll(outputTask, errorTask);
+        var joinedJob = false;
+        var expectedExit = false;
+        try
+        {
+            if (job is not null)
+            {
+                PackageProcessHost.JoinWindowsJob(job, process.SafeHandle);
+                joinedJob = true;
+            }
+
+            // The launcher waits for this signal before starting the command.
+            timeout.ThrowIfCancellationRequested();
+            await process.StandardInput.WriteLineAsync(launch.AsMemory(), timeout);
+            process.StandardInput.Close();
+
+            await process.WaitForExitAsync(timeout);
+            await captured.WaitAsync(timeout);
+            expectedExit = process.ExitCode == expectedExitCode;
+            return new ProcessResult(process.ExitCode, await outputTask, await errorTask);
+        }
+        catch (OperationCanceledException error) when (timeout.IsCancellationRequested)
+        {
+            throw new TimeoutException("The package command or its output did not finish before the timeout.", error);
+        }
+        finally
+        {
+            if (!expectedExit)
+            {
+                try
+                {
+                    await PackageProcessHost.StopAsync(process, joinedJob ? job : null);
+                }
+                finally
+                {
+                    await captured.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                }
+            }
+        }
     }
 
     private static string WritePackageSources(string directory, string packageFeed)
@@ -446,12 +553,11 @@ public sealed partial class PackageConsumerTests
     private static string GetPackedAssemblyHash(string packagePath)
     {
         using var package = ZipFile.OpenRead(packagePath);
-        var assembly = package.GetEntry("lib/net10.0/Clc.Configuration.dll");
-        Assert.NotNull(assembly);
+        const string entryName = "lib/net10.0/Clc.Configuration.dll";
+        var assembly = package.GetEntry(entryName);
+        Assert.True(assembly is not null, $"Package '{packagePath}' did not contain '{entryName}'.");
         using var stream = assembly!.Open();
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        return Convert.ToHexString(SHA256.HashData(buffer.ToArray()));
+        return Convert.ToHexString(SHA256.HashData(stream));
     }
 
     private static string ResolvePackageVersion()
@@ -495,24 +601,6 @@ public sealed partial class PackageConsumerTests
             ?? throw new InvalidOperationException($"The test build did not include the evaluated MSBuild property '{key}'.");
     }
 
-    private static string GetConsumerPackageVersion(string consumerDirectory)
-    {
-        var project = XDocument.Load(Path.Combine(consumerDirectory, "Clc.Configuration.Consumer.csproj"));
-        var packageReference = project
-            .Descendants()
-            .Single(element =>
-                element.Name.LocalName == "PackageReference"
-                && (string?)element.Attribute("Include") == "Clc.Configuration");
-        return (string?)packageReference.Attribute("Version")
-            ?? packageReference.Elements().Single(element => element.Name.LocalName == "Version").Value;
-    }
-
-    private static string GetPackageMetadataValue(string packagePath, string elementName)
-    {
-        using var package = ZipFile.OpenRead(packagePath);
-        return GetPackageMetadata(package).Elements().Single(element => element.Name.LocalName == elementName).Value;
-    }
-
     private static XElement GetPackageMetadata(ZipArchive package)
     {
         var nuspec = Assert.Single(
@@ -521,16 +609,6 @@ public sealed partial class PackageConsumerTests
         using var stream = nuspec.Open();
         var document = XDocument.Load(stream);
         return document.Root!.Elements().Single(element => element.Name.LocalName == "metadata");
-    }
-
-    private static async Task ReadToEndAsync(StreamReader reader, StringBuilder destination)
-    {
-        var buffer = new char[4096];
-        int count;
-        while ((count = await reader.ReadAsync(buffer.AsMemory())) > 0)
-        {
-            destination.Append(buffer, 0, count);
-        }
     }
 
     private static void CopyConsumerProject(string consumerDirectory, string packageVersion)

@@ -3,6 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <GenerateProgramFile>false</GenerateProgramFile>
   </PropertyGroup>
 
   <ItemGroup>
@@ -26,7 +27,5 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Clc.Configuration/Clc.Configuration.csproj" />
-    <None Include="../../samples/Clc.Configuration.Consumer/Clc.Configuration.Consumer.csproj" Link="PackageConsumer/Clc.Configuration.Consumer.csproj" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../samples/Clc.Configuration.Consumer/Program.cs" Link="PackageConsumer/Program.cs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
