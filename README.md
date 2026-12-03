@@ -50,7 +50,7 @@ Two deployments can run identical binaries in **Production** and use different o
 }
 ```
 
-Preview now reads `C:\ProgramData\clc_api-preview\Config\application.json`. Startup, first-run bootstrap, and command-line discovery all read the nested property from the deployment-local `appsettings.json`. For framework-dependent and self-contained folder deployments, including IIS, this is the application base directory. For single-file deployments, place the file beside the deployed executable. With `IncludeAllContentForSelfExtract` enabled, .NET can use an extraction cache as its application base directory. The identity file is still read beside the executable. The working directory, host content root, environment-specific files, User Secrets, environment variables, command-line values, and previously registered providers cannot select the directory. The host keeps its original environment and content root.
+Preview now reads `C:\ProgramData\clc_api-preview\Config\application.json`. Startup, first-run bootstrap, and command-line discovery all read the nested property from the deployment-local `appsettings.json`. For framework-dependent and self-contained folder deployments, including IIS, this is the application base directory. For single-file deployments, place the file beside the deployed executable. With `IncludeAllContentForSelfExtract` enabled, .NET can use an extraction cache as its application base directory. The identity file is still read beside the executable, whether launched by absolute path, relative path, or filename through PATH. The working directory, host content root, environment-specific files, User Secrets, environment variables, command-line values, and previously registered providers cannot select the directory. The host keeps its original environment and content root.
 
 An absent file, section, or property uses the code-defined default. A present file must be a readable JSON object. Ordinary JSON comments, trailing commas, and case-insensitive property names are supported. The same bounded JSON reader handles both files (4 MiB, maximum depth 32). The section must be an object and the property must be a string that meets the same portable-name rules as the required default. Explicit nulls, empty or whitespace-only names, invalid names, and duplicate case-insensitive definitions of either the section or the property stop resolution. Values are validated as supplied.
 
@@ -143,11 +143,19 @@ dotnet "<publish directory>/MyApplication.dll" --clc-appdata-directory
 
 The exact, case-sensitive standalone flag prints only the absolute application data directory plus a newline on stdout and exits successfully. It reads only the optional application-local identity file and works from any current directory before operational configuration is provisioned. Discovery does not start the host, read the operational file, initialize logging, or create directories. Extra arguments, duplicate flags, or `=value` / `:value` forms produce a fixed stderr message and exit code `2`; an unreadable or invalid identity file or path resolution failure produces a redacted stderr diagnostic and exit code `1`. Other arguments are untouched and return `false` so the app can continue normally. The library never calls `Environment.Exit`.
 
-PowerShell can capture the result without loading .NET assemblies into its own process:
+Redirected discovery stdout uses UTF-8 without a BOM, including on Windows with an OEM console code page. An interactive console or explicitly supplied `TextWriter` uses its own encoding. If that encoding cannot represent the complete path or the stdout pipe is disconnected, discovery writes a redacted diagnostic to stderr and returns `1`.
+
+PowerShell 7 and Windows PowerShell 5.1 can capture a native command with the following scoped UTF-8 decoder. Applications using `ProcessStartInfo` can instead set `StandardOutputEncoding` to UTF-8 before starting the process.
 
 ```powershell
-$appDataDirectory = & dotnet $applicationDll --clc-appdata-directory
-if ($LASTEXITCODE -ne 0) { throw 'Application data directory discovery failed.' }
+$previousEncoding = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $appDataDirectory = & dotnet $applicationDll --clc-appdata-directory
+    if ($LASTEXITCODE -ne 0) { throw 'Application data directory discovery failed.' }
+} finally {
+    [Console]::OutputEncoding = $previousEncoding
+}
 $configurationPath = Join-Path $appDataDirectory 'Config/application.json'
 ```
 
@@ -307,6 +315,12 @@ dotnet restore Clc.Configuration.slnx --locked-mode
 dotnet build Clc.Configuration.slnx --configuration Release --no-restore
 dotnet test Clc.Configuration.slnx --configuration Release --no-build --no-restore
 bash scripts/test_package_consumer_versions.sh
+```
+
+For a focused .NET 11 compatibility run, set `CLC_TEST_DOTNET11` to the full path of an isolated .NET 11 SDK's `dotnet` executable. After the .NET 10 Release build above, run the built tests directly with VSTest so the fixtures can select their own SDK.
+
+```sh
+dotnet vstest tests/Clc.Configuration.Tests/bin/Release/net10.0/Clc.Configuration.Tests.dll /TestCaseFilter:FullyQualifiedName~PublishedProcessesUseDeploymentLocalIdentity
 ```
 
 ## License and NuGet package

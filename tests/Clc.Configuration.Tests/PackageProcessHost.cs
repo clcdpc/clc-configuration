@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 
@@ -41,6 +42,16 @@ internal static class PackageProcessHost
     {
         switch (args)
         {
+            case ["--discover-with-cp437", var name]:
+                if (Console.ReadLine() != "discover")
+                {
+                    return 2;
+                }
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                Console.OutputEncoding = Encoding.GetEncoding(437);
+                return ClcConfigurationCommandLine.TryHandle(["--clc-appdata-directory"], name, out var result) &&
+                    Console.OutputEncoding.CodePage == 437 ? result : 2;
+
             case ["--run-package-command", var executable, .. var arguments]:
                 if (Console.ReadLine() is not string launch)
                 {
