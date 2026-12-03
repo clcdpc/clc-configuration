@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 namespace Clc.Configuration;
 
 /// <summary>Loads a validated startup snapshot without creating or starting an application host.</summary>
+/// <remarks>The snapshot preserves .NET JSON configuration lookup and binding semantics.</remarks>
 public static class ClcConfigurationReader
 {
     /// <summary>

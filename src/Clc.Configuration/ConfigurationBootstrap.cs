@@ -14,15 +14,19 @@ internal static class ConfigurationBootstrap
         ArgumentNullException.ThrowIfNull(builder);
         ClcApplicationPaths.ValidateApplicationDirectoryName(applicationDirectoryName);
 
-        if (!File.Exists(configurationPath))
+        Dictionary<string, string?> configuration;
+        try
+        {
+            configuration = ExternalConfigurationLoader.ReadSnapshot(configurationPath, rejectPlaceholders: true);
+        }
+        catch (ClcConfigurationException error) when (error.Reason == ClcConfigurationErrorReason.MissingFile)
         {
             var examplePath = ResolveExamplePath(builder.Environment.ContentRootPath, exampleConfigurationPath);
             CreateConfiguration(examplePath, configurationPath);
             throw Error(ClcConfigurationErrorReason.ConfigurationCreated, configurationPath);
         }
 
-        ExternalConfigurationLoader.AddFromFile(builder, applicationDirectoryName, configurationPath,
-            rejectPlaceholders: true);
+        ExternalConfigurationLoader.ReplaceConfiguration(builder.Configuration, configuration);
     }
 
     private static string ResolveExamplePath(string contentRootPath, string? exampleConfigurationPath)
