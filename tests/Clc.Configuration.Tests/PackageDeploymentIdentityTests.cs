@@ -76,25 +76,27 @@ public sealed partial class PackageConsumerTests
         StampDeployment(first, defaultName + "-a");
         StampDeployment(second, defaultName + "-b");
 
-        Task<ProcessResult> Run(string deployment, string argument, int expectedExitCode = 0)
+        Task<ProcessResult> Run(string deployment, string argument, int expectedExitCode = 0,
+            string? invocation = null, string? cwd = null)
         {
-            var useDotnet = mode == "framework-dependent";
+            var useDotnet = mode == "framework-dependent" && invocation is null;
             var executable = Path.Combine(deployment, executableName);
             string[] arguments = useDotnet ? [Path.Combine(deployment, "Clc.Configuration.Tests.dll"), argument] : [argument];
-            return RunPackageProcessAsync(workingDirectory, useDotnet ? "dotnet" : executable,
-                arguments, packageCache, expectedExitCode, "DOTNET_BUNDLE_EXTRACT_BASE_DIR", cache);
+            return RunPackageProcessAsync(cwd ?? workingDirectory, useDotnet ? "dotnet" : invocation ?? executable,
+                arguments, packageCache, expectedExitCode, "DOTNET_BUNDLE_EXTRACT_BASE_DIR", cache,
+                pathPrefix: invocation == executableName ? deployment : null);
         }
 
-        async Task AssertIdentity(string deployment, string expectedName)
+        async Task AssertIdentity(string deployment, string expectedName, string? invocation = null, string? cwd = null)
         {
-            var found = await Run(deployment, "--clc-appdata-directory");
+            var found = await Run(deployment, "--clc-appdata-directory", invocation: invocation, cwd: cwd);
             Assert.Equal(ClcApplicationPaths.Resolve(expectedName).ApplicationDataDirectory + Environment.NewLine, found.StandardOutput);
             Assert.Empty(found.StandardError);
 
             var paths = ClcApplicationPaths.Resolve(expectedName, operationalRoot);
             Directory.CreateDirectory(paths.ConfigurationDirectory);
             File.WriteAllText(paths.ConfigurationFilePath, $$"""{"Deployment":"{{expectedName}}"}""");
-            var initialized = await Run(deployment, operationalRoot);
+            var initialized = await Run(deployment, operationalRoot, invocation: invocation, cwd: cwd);
             Assert.Equal($"{paths.ApplicationDataDirectory}{Environment.NewLine}{expectedName}{Environment.NewLine}", initialized.StandardOutput);
             Assert.Empty(initialized.StandardError);
         }
@@ -128,6 +130,11 @@ public sealed partial class PackageConsumerTests
                 Assert.Empty(native.StandardError);
             }
         }
+        var relative = Path.GetRelativePath(workingDirectory, Path.Combine(second, executableName));
+        await AssertIdentity(second, defaultName + "-b", relative);
+        await AssertIdentity(first, defaultName + "-a", executableName, first);
+        await AssertIdentity(second, defaultName + "-b", executableName);
+
         StampDeployment(second, defaultName + "-restamped");
         await AssertIdentity(second, defaultName + "-restamped");
         await AssertIdentity(first, defaultName + "-a");

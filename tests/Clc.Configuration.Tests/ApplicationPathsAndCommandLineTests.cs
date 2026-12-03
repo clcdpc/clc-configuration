@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Text;
+
 namespace Clc.Configuration.Tests;
 
 public sealed class ApplicationPathsAndCommandLineTests
@@ -67,10 +70,12 @@ public sealed class ApplicationPathsAndCommandLineTests
         Assert.Throws<ArgumentException>(() => ClcApplicationPaths.Resolve("clc-path-test", root));
     }
 
-    [Fact]
-    public void CommandWritesOnlyTheApplicationDataDirectoryAndDoesNotCreateIt()
+    [Theory]
+    [InlineData("ascii")]
+    [InlineData("中文😀")]
+    public void CommandWritesOnlyTheApplicationDataDirectoryAndDoesNotCreateIt(string suffix)
     {
-        var name = $"clc-command-test-{Guid.NewGuid():N}";
+        var name = $"clc-command-test-{Guid.NewGuid():N}-{suffix}";
         var paths = ClcApplicationPaths.Resolve(name);
         using var output = new StringWriter();
         using var error = new StringWriter();
@@ -84,6 +89,40 @@ public sealed class ApplicationPathsAndCommandLineTests
         Assert.Equal([Command], args);
         Assert.False(Directory.Exists(paths.ApplicationDataDirectory));
         Assert.False(File.Exists(paths.ConfigurationFilePath));
+    }
+
+    [Fact]
+    public void UnrepresentablePathFailsBeforeWritingToExplicitStream()
+    {
+        using var bytes = new MemoryStream();
+        using var output = new StreamWriter(bytes, Encoding.ASCII);
+        using var error = new StringWriter();
+        Assert.True(ClcConfigurationCommandLine.TryHandle([Command], "private-中文😀", out var code, output, error));
+        Assert.Equal(1, code);
+        output.Flush();
+        Assert.Equal(0, bytes.Length);
+        Assert.Equal("Unable to write the application data directory." + Environment.NewLine, error.ToString());
+    }
+
+    [Fact]
+    public async Task RedirectedDiscoveryWritesExactUtf8BytesWithLegacyConsoleEncoding()
+    {
+        const string name = "clc-中文😀";
+        var info = PackageProcessHost.CreateStartInfo(["--discover-with-cp437", name]);
+        info.RedirectStandardOutput = true;
+        info.RedirectStandardError = true;
+        using var process = Process.Start(info)!;
+        using var bytes = new MemoryStream();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var stdout = process.StandardOutput.BaseStream.CopyToAsync(bytes, timeout.Token);
+        var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
+        await Task.WhenAll(stdout, stderr, process.WaitForExitAsync(timeout.Token));
+
+        Assert.Equal(0, process.ExitCode);
+        Assert.Empty(await stderr);
+        var expected = ClcApplicationPaths.Resolve(name).ApplicationDataDirectory + Environment.NewLine;
+        Assert.Equal(Encoding.UTF8.GetBytes(expected), bytes.ToArray());
+        Assert.Equal(expected, new UTF8Encoding(false, true).GetString(bytes.ToArray()));
     }
 
     [Theory]

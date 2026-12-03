@@ -470,7 +470,8 @@ public sealed partial class PackageConsumerTests
         string packageCache,
         int expectedExitCode = 0,
         string? environmentName = null,
-        string? environmentValue = null)
+        string? environmentValue = null,
+        string? pathPrefix = null)
     {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo
@@ -486,6 +487,10 @@ public sealed partial class PackageConsumerTests
         if (environmentName is not null)
         {
             process.StartInfo.Environment[environmentName] = environmentValue;
+        }
+        if (pathPrefix is not null)
+        {
+            process.StartInfo.Environment["PATH"] = pathPrefix + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
         }
         foreach (var argument in arguments)
         {

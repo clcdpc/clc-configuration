@@ -18,27 +18,28 @@ internal static class ApplicationDirectoryResolver
 
     private static string GetDeploymentDirectory()
     {
-        // CoreCLR reports the bundle executable as argument zero for single-file apps,
-        // including full extraction. For folder deployments it reports the managed DLL.
-        var entryPath = Environment.GetCommandLineArgs()[0];
-        if (!Path.IsPathFullyQualified(entryPath) || Environment.ProcessPath is not { } processPath ||
-            !Path.IsPathFullyQualified(processPath))
+        // Managed hosts (including dotnet app.dll) supply the managed entry path.
+        // Apphosts can supply any invocation spelling. Full extraction also gives
+        // the entry assembly an on-disk Location, inside the shared cache.
+        var entry = Assembly.GetEntryAssembly();
+        if (entry is null)
         {
             return AppContext.BaseDirectory;
         }
 
-        var comparison = StringComparison.Ordinal;
-        if (OperatingSystem.IsWindows())
+        var invocation = Environment.GetCommandLineArgs()[0];
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (Path.IsPathFullyQualified(invocation) && string.Equals(Path.GetFullPath(invocation), entry.Location, comparison))
         {
-            // A native launcher can leave parent directory segments in the process path.
-            entryPath = Path.GetFullPath(entryPath);
-            processPath = Path.GetFullPath(processPath);
-            comparison = StringComparison.OrdinalIgnoreCase;
+            return AppContext.BaseDirectory;
         }
 
-        return string.Equals(entryPath, processPath, comparison) && Assembly.GetEntryAssembly() is not null
-            ? Path.GetDirectoryName(entryPath)!
-            : AppContext.BaseDirectory;
+        var executable = Environment.ProcessPath;
+        if (executable is null || !Path.IsPathFullyQualified(executable))
+        {
+            throw new InvalidOperationException("Unable to locate the deployed application executable.");
+        }
+        return Path.GetDirectoryName(Path.GetFullPath(executable))!;
     }
 
     private static string? ReadOverride(string path)
