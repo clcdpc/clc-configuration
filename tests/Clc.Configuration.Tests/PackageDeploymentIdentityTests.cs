@@ -15,10 +15,25 @@ public sealed partial class PackageConsumerTests
         var root = temporary.Path;
         var defaultName = $"clc-published-{Guid.NewGuid():N}";
         var (project, packageCache) = await CreateReleaseSafeguardConsumer(root, $$"""
+            using System.ComponentModel;
+            using System.Runtime.InteropServices;
+            using System.Text;
             using Clc.Configuration;
             using Microsoft.Extensions.Hosting;
 
             const string defaultName = "{{defaultName}}";
+            if (args is ["--launch-with-parent-segment", var executable])
+            {
+                return NativeLauncher.Run(executable);
+            }
+            if (args is ["--check-native-discovery"])
+            {
+                if (Environment.ProcessPath?.Contains(@"\..\", StringComparison.Ordinal) != true)
+                {
+                    throw new InvalidOperationException("The native launch did not preserve the parent segment.");
+                }
+                args = ["--clc-appdata-directory"];
+            }
             if (ClcConfigurationCommandLine.TryHandle(args, defaultName, out var exitCode))
             {
                 return exitCode;
@@ -35,7 +50,8 @@ public sealed partial class PackageConsumerTests
             Console.WriteLine(builder.GetClcApplicationPaths().ApplicationDataDirectory);
             Console.WriteLine(builder.Configuration["Deployment"]);
             return 0;
-            """, """<PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />""");
+            """ + Environment.NewLine + WindowsNativeLauncher,
+            """<PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />""");
 
         var rid = RuntimeInformation.RuntimeIdentifier;
         string[] publishOptions = mode switch
@@ -53,6 +69,7 @@ public sealed partial class PackageConsumerTests
         var second = Path.Combine(root, "deployment-b");
         var cache = Path.Combine(root, "bundle-cache");
         var operationalRoot = Path.Combine(root, "appdata");
+        var executableName = OperatingSystem.IsWindows() ? "Clc.Configuration.Tests.exe" : "Clc.Configuration.Tests";
         CopyTree(publish, first);
         CopyTree(publish, second);
         StampDeployment(workingDirectory, defaultName + "-cwd");
@@ -62,7 +79,7 @@ public sealed partial class PackageConsumerTests
         Task<ProcessResult> Run(string deployment, string argument, int expectedExitCode = 0)
         {
             var useDotnet = mode == "framework-dependent";
-            var executable = Path.Combine(deployment, OperatingSystem.IsWindows() ? "Clc.Configuration.Tests.exe" : "Clc.Configuration.Tests");
+            var executable = Path.Combine(deployment, executableName);
             string[] arguments = useDotnet ? [Path.Combine(deployment, "Clc.Configuration.Tests.dll"), argument] : [argument];
             return RunPackageProcessAsync(workingDirectory, useDotnet ? "dotnet" : executable,
                 arguments, packageCache, expectedExitCode, "DOTNET_BUNDLE_EXTRACT_BASE_DIR", cache);
@@ -100,6 +117,16 @@ public sealed partial class PackageConsumerTests
         if (mode == "self-extracting")
         {
             StampDeployment(firstBase, defaultName + "-cached");
+            if (OperatingSystem.IsWindows())
+            {
+                var pathWithParentSegment = Path.Combine(first, "..", Path.GetFileName(second), executableName);
+                var native = await RunPackageProcessAsync(workingDirectory, Path.Combine(first, executableName),
+                    ["--launch-with-parent-segment", pathWithParentSegment], packageCache,
+                    environmentName: "DOTNET_BUNDLE_EXTRACT_BASE_DIR", environmentValue: cache);
+                Assert.Equal(ClcApplicationPaths.Resolve(defaultName + "-b").ApplicationDataDirectory + Environment.NewLine,
+                    native.StandardOutput);
+                Assert.Empty(native.StandardError);
+            }
         }
         StampDeployment(second, defaultName + "-restamped");
         await AssertIdentity(second, defaultName + "-restamped");
@@ -121,6 +148,71 @@ public sealed partial class PackageConsumerTests
     private static void StampDeployment(string directory, string name) =>
         File.WriteAllText(Path.Combine(directory, "appsettings.json"),
             $$$"""{"ClcConfiguration":{"ApplicationDirectoryName":"{{{name}}}"}}""");
+
+    private const string WindowsNativeLauncher = """
+        internal static class NativeLauncher
+        {
+            internal static int Run(string executable)
+            {
+                const uint createNoWindow = 0x08000000;
+                GetStartupInfoW(out var startup);
+                var commandLine = new StringBuilder($"\"{executable}\" --check-native-discovery");
+                // The explicit application name preserves the spelling used by the native launcher.
+                if (!CreateProcessW(executable, commandLine, 0, 0, true, createNoWindow, 0, 0, in startup, out var child))
+                {
+                    throw new Win32Exception(Marshal.GetLastPInvokeError());
+                }
+                try
+                {
+                    if (WaitForSingleObject(child.Process, uint.MaxValue) != 0 ||
+                        !GetExitCodeProcess(child.Process, out var exitCode))
+                    {
+                        throw new Win32Exception(Marshal.GetLastPInvokeError());
+                    }
+                    return exitCode;
+                }
+                finally
+                {
+                    CloseHandle(child.Thread);
+                    CloseHandle(child.Process);
+                }
+            }
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct StartupInfo
+            {
+                public uint Size;
+                public nint Reserved, Desktop, Title;
+                public uint X, Y, XSize, YSize, XCountChars, YCountChars, FillAttribute, Flags;
+                public ushort ShowWindow, ReservedSize;
+                public nint ReservedBytes, StandardInput, StandardOutput, StandardError;
+            }
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct ProcessInformation
+            {
+                public nint Process, Thread;
+                public uint ProcessId, ThreadId;
+            }
+
+            [DllImport("kernel32.dll", ExactSpelling = true)]
+            private static extern void GetStartupInfoW(out StartupInfo startup);
+
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+            private static extern bool CreateProcessW(string applicationName, StringBuilder commandLine, nint processAttributes,
+                nint threadAttributes, bool inheritHandles, uint creationFlags, nint environment, nint currentDirectory,
+                in StartupInfo startup, out ProcessInformation process);
+
+            [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+            private static extern uint WaitForSingleObject(nint handle, uint milliseconds);
+
+            [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+            private static extern bool GetExitCodeProcess(nint process, out int exitCode);
+
+            [DllImport("kernel32.dll", ExactSpelling = true)]
+            private static extern bool CloseHandle(nint handle);
+        }
+        """;
 
     private static async Task<(string Project, string PackageCache)> CreateReleaseSafeguardConsumer(
         string root, string program, string additionalPackageReference = "")

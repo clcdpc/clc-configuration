@@ -21,9 +21,22 @@ internal static class ApplicationDirectoryResolver
         // CoreCLR reports the bundle executable as argument zero for single-file apps,
         // including full extraction. For folder deployments it reports the managed DLL.
         var entryPath = Environment.GetCommandLineArgs()[0];
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return Path.IsPathFullyQualified(entryPath) && string.Equals(entryPath, Environment.ProcessPath, comparison)
-            && Assembly.GetEntryAssembly() is not null
+        if (!Path.IsPathFullyQualified(entryPath) || Environment.ProcessPath is not { } processPath ||
+            !Path.IsPathFullyQualified(processPath))
+        {
+            return AppContext.BaseDirectory;
+        }
+
+        var comparison = StringComparison.Ordinal;
+        if (OperatingSystem.IsWindows())
+        {
+            // A native launcher can leave parent directory segments in the process path.
+            entryPath = Path.GetFullPath(entryPath);
+            processPath = Path.GetFullPath(processPath);
+            comparison = StringComparison.OrdinalIgnoreCase;
+        }
+
+        return string.Equals(entryPath, processPath, comparison) && Assembly.GetEntryAssembly() is not null
             ? Path.GetDirectoryName(entryPath)!
             : AppContext.BaseDirectory;
     }
