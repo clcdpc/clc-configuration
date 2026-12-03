@@ -16,6 +16,7 @@ public sealed partial class PackageConsumerTests
         // Opt in to the same fixture on an isolated .NET 11 SDK.
         var compatibilityDotnet = Environment.GetEnvironmentVariable("CLC_TEST_DOTNET11");
         var dotnet = compatibilityDotnet ?? "dotnet";
+        var appHostDotnetRoot = compatibilityDotnet is null ? null : Path.GetDirectoryName(compatibilityDotnet);
         var defaultName = $"clc-published-{Guid.NewGuid():N}";
         var (project, packageCache) = await CreateReleaseSafeguardConsumer(root, $$"""
             using System.ComponentModel;
@@ -100,7 +101,7 @@ public sealed partial class PackageConsumerTests
             string[] arguments = useDotnet ? [Path.Combine(deployment, "Clc.Configuration.Tests.dll"), argument] : [argument];
             return RunPackageProcessAsync(cwd ?? workingDirectory, useDotnet ? dotnet : invocation ?? executable,
                 arguments, packageCache, expectedExitCode, "DOTNET_BUNDLE_EXTRACT_BASE_DIR", cache,
-                pathPrefix: invocation == executableName ? deployment : null);
+                pathPrefix: invocation == executableName ? deployment : null, appHostDotnetRoot: appHostDotnetRoot);
         }
 
         async Task AssertIdentity(string deployment, string expectedName, string? invocation = null, string? cwd = null)
@@ -140,7 +141,8 @@ public sealed partial class PackageConsumerTests
                 var pathWithParentSegment = Path.Combine(first, "..", Path.GetFileName(second), executableName);
                 var native = await RunPackageProcessAsync(workingDirectory, Path.Combine(first, executableName),
                     ["--launch-with-parent-segment", pathWithParentSegment], packageCache,
-                    environmentName: "DOTNET_BUNDLE_EXTRACT_BASE_DIR", environmentValue: cache);
+                    environmentName: "DOTNET_BUNDLE_EXTRACT_BASE_DIR", environmentValue: cache,
+                    appHostDotnetRoot: appHostDotnetRoot);
                 Assert.Equal(ClcApplicationPaths.Resolve(defaultName + "-b").ApplicationDataDirectory + Environment.NewLine,
                     native.StandardOutput);
                 Assert.Empty(native.StandardError);
@@ -148,7 +150,8 @@ public sealed partial class PackageConsumerTests
                 var extractedDll = Path.Combine(firstBase, "Clc.Configuration.Tests.dll");
                 var custom = await RunPackageProcessAsync(workingDirectory, Path.Combine(first, executableName),
                     ["--launch-with-custom-name", Path.Combine(second, executableName), extractedDll], packageCache,
-                    environmentName: "DOTNET_BUNDLE_EXTRACT_BASE_DIR", environmentValue: cache);
+                    environmentName: "DOTNET_BUNDLE_EXTRACT_BASE_DIR", environmentValue: cache,
+                    appHostDotnetRoot: appHostDotnetRoot);
                 Assert.Equal(ClcApplicationPaths.Resolve(defaultName + "-b").ApplicationDataDirectory + Environment.NewLine,
                     custom.StandardOutput);
                 Assert.Empty(custom.StandardError);
@@ -173,7 +176,8 @@ public sealed partial class PackageConsumerTests
             StampDeployment(Path.GetDirectoryName(toolDll)!, defaultName + "-tool");
             StampDeployment(toolPath, defaultName + "-shim");
             var shim = Path.Combine(toolPath, OperatingSystem.IsWindows() ? toolName + ".exe" : toolName);
-            var tool = await RunPackageProcessAsync(workingDirectory, shim, ["--clc-appdata-directory"], packageCache);
+            var tool = await RunPackageProcessAsync(workingDirectory, shim, ["--clc-appdata-directory"], packageCache,
+                appHostDotnetRoot: appHostDotnetRoot);
             Assert.Equal(ClcApplicationPaths.Resolve(defaultName + "-tool").ApplicationDataDirectory + Environment.NewLine,
                 tool.StandardOutput);
             Assert.Empty(tool.StandardError);

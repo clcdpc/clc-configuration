@@ -471,7 +471,8 @@ public sealed partial class PackageConsumerTests
         int expectedExitCode = 0,
         string? environmentName = null,
         string? environmentValue = null,
-        string? pathPrefix = null)
+        string? pathPrefix = null,
+        string? appHostDotnetRoot = null)
     {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo
@@ -487,6 +488,11 @@ public sealed partial class PackageConsumerTests
         if (environmentName is not null)
         {
             process.StartInfo.Environment[environmentName] = environmentValue;
+        }
+        if (appHostDotnetRoot is not null)
+        {
+            var arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToUpperInvariant();
+            process.StartInfo.Environment[$"DOTNET_ROOT_{arch}"] = appHostDotnetRoot;
         }
         if (pathPrefix is not null)
         {
