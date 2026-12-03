@@ -263,7 +263,7 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
 
 The NuGet package includes a **default-enabled** MSBuild publish guard, imported transitively. It checks ordinary publish items, files shipped beside a single-file executable, static web assets from the app and its references, and files staged by Web publish profiles. For a single-file publish, it checks the inputs both before and after pre-bundle processing.
 
-A source or destination filename of `application.json` at any depth fails publication with `CLC_CONFIG001` before the SDK copies or bundles that file. Matching is case-insensitive and culture-invariant. Ordinary builds are unaffected.
+A source or destination filename of `application.json` at any depth fails publication with `CLC_CONFIG001` before the SDK copies or bundles that file. Matching is case-insensitive and culture-invariant. For Windows copies, matching accounts for the trailing spaces and periods Windows can remove from filenames. Ordinary builds are unaffected.
 
 Exclude operational files in the consuming project, for example:
 

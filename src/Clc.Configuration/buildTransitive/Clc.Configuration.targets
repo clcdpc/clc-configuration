@@ -2,53 +2,47 @@
   <!-- Enabled for consumers by default; only an explicit false opts out. -->
   <PropertyGroup>
     <ClcConfigurationValidatePublish Condition="'$(ClcConfigurationValidatePublish)' == ''">true</ClcConfigurationValidatePublish>
-    <_ClcOperationalNamePattern>(?i)(^|[\\/])application\.json$</_ClcOperationalNamePattern>
-    <_ClcPublishError>Operational application.json must remain outside publish output. Set CopyToPublishDirectory=Never or remove the publish item. Forbidden output:</_ClcPublishError>
   </PropertyGroup>
+
+  <UsingTask TaskName="ClcValidatePublishFiles" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Reference Include="$(MicrosoftNETBuildTasksAssembly)" />
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)ClcPublishTasks.cs" />
+    </Task>
+  </UsingTask>
+
   <Target Name="ClcConfigurationValidatePublish"
           BeforeTargets="_ComputeFilesToBundle"
           Condition="'$(PublishSingleFile)' == 'true' And '$(ClcConfigurationValidatePublish)' != 'false'">
-    <ItemGroup>
-      <_ClcOperationalConfiguration Remove="@(_ClcOperationalConfiguration)" />
-      <!-- Check source and output names: linking or renaming must not hide application.json. -->
-      <_ClcOperationalConfiguration Include="@(ResolvedFileToPublish)"
-        Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.Identity)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant)) Or
-                   $([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant))" />
-    </ItemGroup>
-    <Error Condition="'@(_ClcOperationalConfiguration)' != ''"
-           Code="CLC_CONFIG001"
-           Text="$(_ClcPublishError) @(_ClcOperationalConfiguration->'%(RelativePath)', ', ')." />
+    <ClcValidatePublishFiles Files="@(ResolvedFileToPublish)" DestinationMetadata="RelativePath"
+                             Condition="'@(ResolvedFileToPublish)' != ''" />
   </Target>
+
   <!-- A separate target is needed because MSBuild executes each target only once per publish. -->
   <Target Name="ClcConfigurationValidatePublishCopy"
           BeforeTargets="_ComputeResolvedFilesToPublishTypes"
           Condition="'$(ClcConfigurationValidatePublish)' != 'false'">
-    <Error Condition="'%(ResolvedFileToPublish.CopyToPublishDirectory)' != 'Never' And
-                      ($([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.Identity)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant)) Or
-                       $([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant)))"
-           Code="CLC_CONFIG001"
-           Text="$(_ClcPublishError) %(ResolvedFileToPublish.RelativePath)." />
+    <ItemGroup>
+      <_ClcCopyItem Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.CopyToPublishDirectory)' != 'Never'" />
+    </ItemGroup>
+    <ClcValidatePublishFiles Files="@(_ClcCopyItem)" DestinationMetadata="RelativePath" CopyToFileSystem="true"
+                             Condition="'@(_ClcCopyItem)' != ''" />
   </Target>
+
   <!-- The Web SDK has already filtered local, project and package assets and computed their TargetPath. -->
   <Target Name="ClcConfigurationValidateStaticWebAssets"
           BeforeTargets="_PublishCopyStaticWebAssetsPreserveNewest;_PublishCopyStaticWebAssetsAlways;_PublishCopyStaticWebAssetsIfDifferent"
           Condition="'$(ClcConfigurationValidatePublish)' != 'false'">
-    <ItemGroup>
-      <_ClcStaticAsset Include="@(_PublishStaticWebAssetsPreserveNewest);@(_PublishStaticWebAssetsCopyAlways);@(_PublishStaticWebAssetsIfDifferent)" />
-    </ItemGroup>
-    <Error Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(_ClcStaticAsset.Identity)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant)) Or
-                      $([System.Text.RegularExpressions.Regex]::IsMatch('%(_ClcStaticAsset.OriginalItemSpec)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant)) Or
-                      $([System.Text.RegularExpressions.Regex]::IsMatch('%(_ClcStaticAsset.TargetPath)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant))"
-           Code="CLC_CONFIG001" Text="$(_ClcPublishError) %(_ClcStaticAsset.TargetPath)." />
+    <ClcValidatePublishFiles Files="@(_PublishStaticWebAssetsPreserveNewest);@(_PublishStaticWebAssetsCopyAlways);@(_PublishStaticWebAssetsIfDifferent)"
+                             DestinationMetadata="TargetPath" CheckOriginalItemSpec="true" CopyToFileSystem="true" />
   </Target>
 
   <!-- DeployOnBuild profiles stage these items after _RemoveExcludeFiles. -->
   <Target Name="ClcConfigurationValidatePublishProfile"
           BeforeTargets="_CopyFilesToPublishIntermediateOutputPath"
-          Condition="'$(ClcConfigurationValidatePublish)' != 'false'">
-    <Error Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(DotNetPublishFiles.Identity)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant)) Or
-                      $([System.Text.RegularExpressions.Regex]::IsMatch('%(DotNetPublishFiles.DestinationRelativePath)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant))"
-           Code="CLC_CONFIG001" Text="$(_ClcPublishError) %(DotNetPublishFiles.DestinationRelativePath)." />
+          Condition="'$(ClcConfigurationValidatePublish)' != 'false' And '@(DotNetPublishFiles)' != ''">
+    <ClcValidatePublishFiles Files="@(DotNetPublishFiles)" DestinationMetadata="DestinationRelativePath" CopyToFileSystem="true" />
   </Target>
 
   <!-- BeforeTargets peers can run in any import order. Validate the parameters at the SDK task boundary. -->
@@ -57,36 +51,15 @@
              Condition="'$(PublishSingleFile)' == 'true' And '$(ClcConfigurationValidatePublish)' != 'false'">
     <Task>
       <Reference Include="$(MicrosoftNETBuildTasksAssembly)" />
-      <Code Type="Class" Language="cs"><![CDATA[
-        using System.Text.RegularExpressions;
-
-        public sealed class GenerateBundle : Microsoft.NET.Build.Tasks.GenerateBundle
-        {
-            public override bool Execute()
-            {
-                var operationalName = new Regex(@"$(_ClcOperationalNamePattern)", RegexOptions.CultureInvariant);
-                foreach (var file in FilesToBundle)
-                {
-                    var destination = file.GetMetadata("RelativePath");
-                    if (operationalName.IsMatch(file.ItemSpec) || operationalName.IsMatch(destination))
-                    {
-                        Log.LogError(null, "CLC_CONFIG001", null, null, 0, 0, 0, 0,
-                            "$(_ClcPublishError) {0}.", destination);
-                        return false;
-                    }
-                }
-                return base.Execute();
-            }
-        }
-      ]]></Code>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)ClcPublishTasks.cs" />
     </Task>
   </UsingTask>
+
   <!-- An up-to-date bundle skips the task entirely, even if a processor changed only RelativePath. -->
   <Target Name="ClcConfigurationValidateIncrementalBundle"
           AfterTargets="GenerateSingleFileBundle"
           Condition="'$(PublishSingleFile)' == 'true' And '$(PublishAot)' != 'true' And '$(ClcConfigurationValidatePublish)' != 'false'">
-    <Error Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(FilesToBundle.Identity)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant)) Or
-                      $([System.Text.RegularExpressions.Regex]::IsMatch('%(FilesToBundle.RelativePath)', '$(_ClcOperationalNamePattern)', RegexOptions.CultureInvariant))"
-           Code="CLC_CONFIG001" Text="$(_ClcPublishError) %(FilesToBundle.RelativePath)." />
+    <ClcValidatePublishFiles Files="@(FilesToBundle)" DestinationMetadata="RelativePath"
+                             Condition="'@(FilesToBundle)' != ''" />
   </Target>
 </Project>

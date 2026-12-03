@@ -56,7 +56,8 @@ public sealed partial class PackageConsumerTests
             var items = new XElement("ItemGroup");
             document.Root.Add(items);
             File.WriteAllText(Path.Combine(directory, "Program.cs"), "return 0;");
-            Fixture($"{name}/wwwroot/catalog.json");
+            var catalog = name == "allowed" ? "owner's catalog.json" : "catalog.json";
+            Fixture($"{name}/wwwroot/{catalog}");
             if (name is "source" or "destination")
             {
                 var source = name == "source" ? "application.json" : "palette.json";
@@ -96,7 +97,7 @@ public sealed partial class PackageConsumerTests
             if (allowed)
             {
                 Assert.Equal(content, File.ReadAllText(asset));
-                Assert.Equal(content, File.ReadAllText(Path.Combine(webRoot, "catalog.json")));
+                Assert.Equal(content, File.ReadAllText(Path.Combine(webRoot, catalog)));
                 Assert.False(File.Exists(Path.Combine(webRoot, "excluded", "application.json")));
             }
             else
@@ -118,30 +119,39 @@ public sealed partial class PackageConsumerTests
         document.Root!.SetAttributeValue("Sdk", "Microsoft.NET.Sdk.Web");
         document.Root.Add(XElement.Parse("""
             <ItemGroup>
-              <DotNetPublishFiles Include="../palette.json" DestinationRelativePath="nested/Application.Json">
+              <DotNetPublishFiles Include="../palette.json" DestinationRelativePath="$(FixtureDestination)">
                 <Exclude>$(ExcludeFixture)</Exclude>
               </DotNetPublishFiles>
-              <DotNetPublishFiles Include="../example.json" DestinationRelativePath="nested/example.json" />
+              <DotNetPublishFiles Include="../owner's example.json" DestinationRelativePath="nested/owner's example.json" />
             </ItemGroup>
             """));
         document.Save(project);
         File.WriteAllText(Path.Combine(root, "palette.json"), "{}");
-        File.WriteAllText(Path.Combine(root, "example.json"), "{}");
+        File.WriteAllText(Path.Combine(root, "owner's example.json"), "{}");
         var staging = Path.Combine(root, "staging");
         var output = Path.Combine(root, "output");
-        foreach (var exclude in new[] { false, true })
+        foreach (var (destination, exclude, rejected) in new[]
+        {
+            ("nested/Application.Json", false, true),
+            ("nested/Application.Json.", false, OperatingSystem.IsWindows()),
+            ("nested/Application.Json", true, false)
+        })
         {
             var result = await RunDotnetAsync(root, ["build", project, "-p:DeployOnBuild=true",
                 "-p:WebPublishMethod=FileSystem", $"-p:PublishUrl={output}",
                 $"-p:PublishIntermediateOutputPath={staging}{Path.DirectorySeparatorChar}",
-                $"-p:ExcludeFixture={exclude}"], cache, exclude ? 0 : 1);
-            if (exclude)
+                $"-p:FixtureDestination={destination}", $"-p:ExcludeFixture={exclude}"], cache, rejected ? 1 : 0);
+            if (rejected)
             {
-                Assert.Equal("{}", File.ReadAllText(Path.Combine(output, "nested", "example.json")));
+                Assert.Contains("CLC_CONFIG001", result.StandardOutput + result.StandardError);
             }
             else
             {
-                Assert.Contains("CLC_CONFIG001", result.StandardOutput + result.StandardError);
+                Assert.Equal("{}", File.ReadAllText(Path.Combine(output, "nested", "owner's example.json")));
+                if (!exclude)
+                {
+                    Assert.Equal("{}", File.ReadAllText(Path.Combine(output, destination)));
+                }
             }
             Assert.False(File.Exists(Path.Combine(staging, "nested", "Application.Json")));
             Assert.False(File.Exists(Path.Combine(output, "nested", "Application.Json")));

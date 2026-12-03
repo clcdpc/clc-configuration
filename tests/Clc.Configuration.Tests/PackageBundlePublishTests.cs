@@ -21,14 +21,14 @@ public sealed partial class PackageConsumerTests
             </PropertyGroup>
             """), XElement.Parse("""
             <ItemGroup>
-              <None Update="example.json" CopyToPublishDirectory="Always" />
+              <None Update="owner's example.json" TargetPath="example.json" CopyToPublishDirectory="Always" />
               <None Update="sidecar.txt" CopyToPublishDirectory="Always" ExcludeFromSingleFile="true">
                 <TargetPath Condition="'$(GuardCase)' == 'sidecar'">config/Application.Json</TargetPath>
               </None>
             </ItemGroup>
             """));
         document.Save(project);
-        File.WriteAllText(Path.Combine(directory, "example.json"), """{"test":"BUNDLE_EXAMPLE_MARKER"}""");
+        File.WriteAllText(Path.Combine(directory, "owner's example.json"), """{"test":"BUNDLE_EXAMPLE_MARKER"}""");
         File.WriteAllText(Path.Combine(directory, "sidecar.txt"), "SIDECAR_MARKER");
 
         // Directory.Build.targets is imported after NuGet targets. The negative cases have
@@ -42,7 +42,7 @@ public sealed partial class PackageConsumerTests
                   <FilesToBundle Include="absent/palette.json" RelativePath="nested/ApPlIcAtIoN.JsOn"
                                  Condition="'$(GuardCase)' == 'introduced'" />
                   <FilesToBundle Update="@(FilesToBundle)" Condition="'%(FilesToBundle.RelativePath)' == 'example.json'">
-                    <RelativePath>config/application.Example.json</RelativePath>
+                    <RelativePath>owner's config/application.Example.json</RelativePath>
                     <RelativePath Condition="'$(GuardCase)' == 'renamed' Or '$(GuardCase)' == 'incremental'">nested/ApPlIcAtIoN.JsOn</RelativePath>
                   </FilesToBundle>
                   <FilesToBundle Include="absent/fixture.txt" RelativePath="fixture.txt" Condition="'$(GuardCase)' == 'renamed'" />
@@ -70,7 +70,7 @@ public sealed partial class PackageConsumerTests
             var executable = Path.Combine(output, executableName);
             if (name == "allowed")
             {
-                Assert.Contains("config/application.Example.json", log.Replace('\\', '/'));
+                Assert.Contains("owner's config/application.Example.json", log.Replace('\\', '/'));
                 var bundle = File.ReadAllBytes(executable);
                 Assert.True(bundle.AsSpan().IndexOf("BUNDLE_EXAMPLE_MARKER"u8) >= 0);
                 Assert.Equal(-1, bundle.AsSpan().IndexOf("SIDECAR_MARKER"u8));
