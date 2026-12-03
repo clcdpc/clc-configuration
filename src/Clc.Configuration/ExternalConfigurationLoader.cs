@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Configuration.Json;
+using Microsoft.Extensions.Configuration.Memory;
 using Microsoft.Extensions.Logging;
 
 namespace Clc.Configuration;
@@ -28,12 +29,13 @@ internal static class ExternalConfigurationLoader
     internal static string ResolvePath(string applicationDirectoryName, string programDataRoot) =>
         ClcApplicationPaths.Resolve(applicationDirectoryName, programDataRoot).ConfigurationFilePath;
 
-    internal static void AddFromFile(IHostApplicationBuilder builder, string applicationDirectoryName, string path)
+    internal static void AddFromFile(IHostApplicationBuilder builder, string applicationDirectoryName, string path,
+        Action? recordPaths = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ClcApplicationPaths.ValidateApplicationDirectoryName(applicationDirectoryName);
         var configuration = ReadSnapshot(path);
-        ReplaceConfiguration(builder.Configuration, configuration);
+        ReplaceConfiguration(builder.Configuration, configuration, recordPaths);
     }
 
     internal static IConfiguration LoadFromFile(string applicationDirectoryName, string path)
@@ -45,20 +47,62 @@ internal static class ExternalConfigurationLoader
 
     internal static void ReplaceConfiguration(
         IConfigurationBuilder builder,
-        IReadOnlyDictionary<string, string?> configuration)
+        Dictionary<string, string?> configuration,
+        Action? recordPaths = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
         var hasOriginalSettings = OriginalHostSettings.TryGetValue(builder, out var originalSettings);
-        originalSettings ??= CaptureHostSettings(builder);
+        if (hasOriginalSettings && builder.Sources.Count > 1)
+        {
+            throw new InvalidOperationException("Remove additional configuration sources before repeating CLC initialization.");
+        }
 
-        builder.Sources.Clear();
-        builder.AddInMemoryCollection(originalSettings);
-        builder.AddInMemoryCollection(configuration);
+        originalSettings ??= CaptureHostSettings(builder);
+        foreach (var setting in originalSettings)
+        {
+            configuration.TryAdd(setting.Key, setting.Value);
+        }
+        var source = new SnapshotSource { InitialData = configuration };
         if (!hasOriginalSettings)
         {
             OriginalHostSettings.Add(builder, originalSettings);
         }
+
+        if (hasOriginalSettings && builder.Sources.Count == 1 && builder.Sources[0] is SnapshotSource)
+        {
+            // ConfigurationManager publishes the new provider before notifying from the setter.
+            recordPaths?.Invoke();
+            builder.Sources[0] = source;
+            return;
+        }
+
+        var root = builder as IConfigurationRoot;
+        // A failed clear can empty Sources before the active providers have been detached.
+        if (builder.Sources.Count > 0 || root is null || root.Providers.Any())
+        {
+            var token = root?.GetReloadToken();
+            try
+            {
+                builder.Sources.Clear();
+            }
+            catch (AggregateException) when (token?.HasChanged == true &&
+                builder.Sources.Count == 0 && root?.Providers.Any() == false)
+            {
+                // The ambient providers are gone and the early notification has already fired.
+                InstallSource();
+                throw;
+            }
+        }
+        InstallSource();
+
+        void InstallSource()
+        {
+            recordPaths?.Invoke();
+            builder.Add(source);
+        }
     }
+
+    private sealed class SnapshotSource : MemoryConfigurationSource;
 
     private static string ValidateAndNormalizeFilePath(string path)
     {
@@ -94,10 +138,20 @@ internal static class ExternalConfigurationLoader
         var settings = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var key in PreservedHostKeys)
         {
-            var value = configuration[key];
-            if (value is not null)
+            if (configuration is IConfigurationRoot root)
             {
-                settings[key] = value;
+                foreach (var provider in root.Providers.Reverse())
+                {
+                    if (provider.TryGet(key, out var value))
+                    {
+                        settings.Add(key, value);
+                        break;
+                    }
+                }
+            }
+            else if (configuration[key] is string value)
+            {
+                settings.Add(key, value);
             }
         }
 

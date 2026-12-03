@@ -7,12 +7,17 @@ namespace Clc.Configuration;
 /// from deployment-local appsettings.json before accessing the operational configuration.
 /// Single-file deployments use the directory containing the deployed executable, including when .NET extracts the bundle.
 /// Each replacement applies the snapshot over the builder's original hosting listener defaults
-/// and preserves .NET JSON configuration lookup and binding semantics.</remarks>
+/// and preserves .NET JSON configuration lookup and binding semantics.
+/// Initialize sequentially during startup, before subscribing to changes. Clearing ambient sources
+/// during first setup can notify before the initial snapshot is available. Later initializations replace
+/// the complete snapshot and notify once, with the corresponding paths available in the callback.
+/// Validation failures and bootstrap creation preserve prior state. A subscriber exception propagates
+/// with the replacement committed. Remove extra sources added after setup before initializing again.</remarks>
 public static class ClcConfigurationBuilderExtensions
 {
-    /// <summary>Returns the application paths recorded by successful configuration initialization on this builder.</summary>
+    /// <summary>Returns the application paths recorded with the latest committed file snapshot on this builder.</summary>
     /// <param name="builder">The configured application host builder.</param>
-    /// <returns>The paths established by the latest successful configuration initialization.</returns>
+    /// <returns>The paths associated with that snapshot, including when a reload subscriber threw.</returns>
     /// <remarks>Does not load configuration or access the filesystem.</remarks>
     /// <exception cref="ArgumentNullException">The builder is null.</exception>
     /// <exception cref="InvalidOperationException">Configuration has not successfully initialized this builder.</exception>
@@ -106,8 +111,8 @@ public static class ClcConfigurationBuilderExtensions
         IHostApplicationBuilder builder,
         ClcApplicationPaths paths)
     {
-        ExternalConfigurationLoader.AddFromFile(builder, paths.ApplicationDirectoryName, paths.ConfigurationFilePath);
-        builder.Properties[typeof(ClcApplicationPaths)] = paths;
+        ExternalConfigurationLoader.AddFromFile(builder, paths.ApplicationDirectoryName, paths.ConfigurationFilePath,
+            () => builder.Properties[typeof(ClcApplicationPaths)] = paths);
         return builder;
     }
 
@@ -116,8 +121,8 @@ public static class ClcConfigurationBuilderExtensions
         ClcApplicationPaths paths,
         string? exampleConfigurationPath)
     {
-        ConfigurationBootstrap.AddFromFile(builder, paths.ApplicationDirectoryName, paths.ConfigurationFilePath, exampleConfigurationPath);
-        builder.Properties[typeof(ClcApplicationPaths)] = paths;
+        ConfigurationBootstrap.AddFromFile(builder, paths.ApplicationDirectoryName, paths.ConfigurationFilePath,
+            exampleConfigurationPath, () => builder.Properties[typeof(ClcApplicationPaths)] = paths);
         return builder;
     }
 }

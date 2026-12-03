@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Primitives;
 using Clc.Configuration.Testing;
 
 namespace Clc.Configuration.Tests;
@@ -454,6 +455,7 @@ public sealed class ExternalConfigurationTests
         var settings = new Dictionary<string, string?> { ["urls"] = "override" };
         first.AddClcConfigurationForTesting(settings);
         second.AddClcConfigurationForTesting(settings);
+        using var original = (ConfigurationRoot)first.Build();
         settings.Clear();
         first.AddClcConfigurationForTesting(settings);
         second.AddClcConfigurationForTesting(settings);
@@ -462,6 +464,63 @@ public sealed class ExternalConfigurationTests
         using var secondResult = (ConfigurationRoot)second.Build();
         Assert.Equal("first", firstResult["urls"]);
         Assert.Null(secondResult["urls"]);
+        Assert.Equal("override", original["urls"]);
+    }
+
+    [Fact]
+    public void TestingReplacementLeavesWrappedLiveConfigurationUsable()
+    {
+        using var live = new ConfigurationManager();
+        live["urls"] = "original";
+        var wrapper = new LiveConfigurationWrapper(live);
+
+        wrapper.AddClcConfigurationForTesting(new Dictionary<string, string?> { ["Required"] = "new" });
+
+        Assert.Equal("new", live["Required"]);
+        Assert.Equal("original", live["urls"]);
+    }
+
+    private sealed class LiveConfigurationWrapper(ConfigurationManager live) : IConfigurationManager
+    {
+        private IConfigurationBuilder Builder => live;
+        private IConfiguration Configuration => live;
+
+        public IList<IConfigurationSource> Sources => Builder.Sources;
+        public IDictionary<string, object> Properties => Builder.Properties;
+        public string? this[string key] { get => Configuration[key]; set => Configuration[key] = value; }
+
+        public IConfigurationBuilder Add(IConfigurationSource source)
+        {
+            Builder.Add(source);
+            return this;
+        }
+
+        public IConfigurationRoot Build() => Builder.Build();
+        public IConfigurationSection GetSection(string key) => Configuration.GetSection(key);
+        public IEnumerable<IConfigurationSection> GetChildren() => Configuration.GetChildren();
+        public IChangeToken GetReloadToken() => Configuration.GetReloadToken();
+    }
+
+    [Fact]
+    public void InMemoryReplacementsNotifyOnceAndRetainExplicitNullDefaults()
+    {
+        using var manager = new ConfigurationManager();
+        manager["http_ports"] = null;
+        manager.AddClcConfigurationForTesting(new Dictionary<string, string?> { ["http_ports"] = "8080" });
+        IConfigurationRoot root = manager;
+        var observed = new List<string?>();
+        using var subscription = Microsoft.Extensions.Primitives.ChangeToken.OnChange(root.GetReloadToken,
+            () => observed.Add(root["Required"]));
+
+        foreach (var value in new[] { "second", "third" })
+        {
+            manager.AddClcConfigurationForTesting(new Dictionary<string, string?> { ["Required"] = value });
+            var provider = Assert.Single(root.Providers);
+            Assert.True(provider.TryGet("HTTP_PORTS", out var port));
+            Assert.Null(port);
+            Assert.False(provider.TryGet("https_ports", out _));
+        }
+        Assert.Equal(["second", "third"], observed);
     }
 
     [Fact]

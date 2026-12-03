@@ -4,6 +4,7 @@ using Clc.Configuration.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Primitives;
 using Xunit.Abstractions;
 
 namespace Clc.Configuration.Tests;
@@ -47,6 +48,7 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
         {
             ["urls"] = "http://original.test", ["http_ports"] = "8080"
         });
+        builder.Configuration.AddClcConfigurationForTesting(new Dictionary<string, string?> { ["Bytes:3"] = "9" });
         fixture.Load(builder, bootstrap: !web);
 
         var frameworkProvider = Assert.Single(framework.Providers);
@@ -82,6 +84,186 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
             snapshot.Bind(existing);
             Assert.Equal(JsonSerializer.Serialize(expectedExisting), JsonSerializer.Serialize(existing));
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReplacementNotifiesOnceWithCompleteValuesAndPaths(bool web)
+    {
+        using var fixture = new BootstrapFixture();
+        var builder = fixture.CreateBuilder(web);
+        builder.Configuration["urls"] = "original";
+        fixture.WriteConfiguration("""{"Required":"first","urls":"first","Removed":"first"}""");
+        fixture.Load(builder);
+        var observed = new List<(string? Required, string? Urls, string? Removed, string Directory)>();
+        using var subscription = ChangeToken.OnChange(builder.Configuration.GetReloadToken, () =>
+            observed.Add((builder.Configuration["Required"], builder.Configuration["urls"],
+                builder.Configuration["Removed"], builder.GetClcApplicationPaths().ApplicationDirectoryName)));
+
+        fixture.WriteConfiguration("""{"Required":"second","urls":""}""", "second");
+        fixture.Load(builder, bootstrap: false, applicationDirectoryName: "second");
+        fixture.WriteConfiguration("""{"Required":"third"}""", "third");
+        fixture.Load(builder, applicationDirectoryName: "third");
+
+        Assert.Equal([("second", "", null, "second"), ("third", "original", null, "third")], observed);
+        Assert.Single(builder.Configuration.Sources);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InitialInstallationRetriesProviderCleanupBeforePublishing(bool aggregate)
+    {
+        using var fixture = new BootstrapFixture();
+        var builder = fixture.CreateBuilder();
+        using var configuration = (ConfigurationManager)builder.Configuration;
+        IConfigurationRoot root = configuration;
+        configuration.Sources.Clear();
+        configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["urls"] = "original" });
+        Exception failure = aggregate
+            ? new AggregateException("provider cleanup")
+            : new ApplicationException("provider cleanup");
+        ((IConfigurationBuilder)configuration).Add(new FailingCleanupSource(failure));
+        fixture.WriteConfiguration("""{"Required":"new"}""");
+        var token = root.GetReloadToken();
+
+        Assert.Same(failure, Record.Exception(() => fixture.Load(builder)));
+        Assert.False(token.HasChanged);
+        Assert.Throws<InvalidOperationException>(() => builder.GetClcApplicationPaths());
+        Assert.Null(configuration["Required"]);
+
+        var paths = fixture.Load(builder);
+        Assert.Single(root.Providers);
+        Assert.Null(configuration["AmbientOnly"]);
+        Assert.Equal("original", configuration["urls"]);
+        Assert.Equal("new", configuration["Required"]);
+        Assert.Same(paths, builder.GetClcApplicationPaths());
+    }
+
+    [Fact]
+    public void InitialInstallationWithOneSourceDoesNotRecordPathsWhenCleanupFails()
+    {
+        using var fixture = new BootstrapFixture();
+        var builder = fixture.CreateBuilder();
+        using var configuration = (ConfigurationManager)builder.Configuration;
+        configuration.Sources.Clear();
+        var failure = new AggregateException("provider cleanup");
+        ((IConfigurationBuilder)configuration).Add(new FailingCleanupSource(failure));
+        fixture.WriteConfiguration("""{"Required":"new"}""");
+        var token = ((IConfiguration)configuration).GetReloadToken();
+
+        Assert.Same(failure, Assert.Throws<AggregateException>(() => fixture.Load(builder, bootstrap: false)));
+        Assert.Throws<InvalidOperationException>(() => builder.GetClcApplicationPaths());
+        Assert.False(token.HasChanged);
+        Assert.Equal("old", configuration["AmbientOnly"]);
+
+        var paths = fixture.Load(builder, bootstrap: false);
+        Assert.Null(configuration["AmbientOnly"]);
+        Assert.Equal("new", configuration["Required"]);
+        Assert.Same(paths, builder.GetClcApplicationPaths());
+    }
+
+    private sealed class FailingCleanupSource(Exception failure) : IConfigurationSource
+    {
+        public IConfigurationProvider Build(IConfigurationBuilder builder) => new Provider(failure);
+
+        private sealed class Provider(Exception failure) : ConfigurationProvider, IConfigurationProvider
+        {
+            public override void Load() => Data["AmbientOnly"] = "old";
+
+            IChangeToken IConfigurationProvider.GetReloadToken() => new Token(failure);
+        }
+
+        private sealed class Token(Exception failure) : IChangeToken
+        {
+            public bool HasChanged => false;
+            public bool ActiveChangeCallbacks => true;
+
+            public IDisposable RegisterChangeCallback(Action<object?> callback, object? state) => new Registration(failure);
+        }
+
+        private sealed class Registration(Exception failure) : IDisposable
+        {
+            private bool disposed;
+
+            public void Dispose()
+            {
+                if (disposed) { return; }
+                disposed = true;
+                throw failure;
+            }
+        }
+    }
+
+    [Fact]
+    public void AdditionalSourcesMustBeRemovedBeforeReplacement()
+    {
+        using var fixture = new BootstrapFixture();
+        var builder = fixture.CreateBuilder();
+        fixture.WriteConfiguration("""{"Required":"first"}""");
+        var first = fixture.Load(builder);
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Extra"] = "added" });
+        var token = builder.Configuration.GetReloadToken();
+        fixture.WriteConfiguration("""{"Required":"second"}""", "second");
+
+        Assert.Throws<InvalidOperationException>(() => fixture.Load(builder, applicationDirectoryName: "second"));
+        Assert.False(token.HasChanged);
+        Assert.Same(first, builder.GetClcApplicationPaths());
+        Assert.Equal("first", builder.Configuration["Required"]);
+        builder.Configuration.Sources.RemoveAt(1);
+        fixture.Load(builder, applicationDirectoryName: "second");
+        Assert.Null(builder.Configuration["Extra"]);
+        Assert.Equal("second", builder.Configuration["Required"]);
+    }
+
+    [Theory]
+    [InlineData(null, ClcConfigurationErrorReason.MissingFile)]
+    [InlineData("{", ClcConfigurationErrorReason.MalformedJson)]
+    [InlineData("""{"Logging":{"LogLevel":{"Default":"invalid"}}}""", ClcConfigurationErrorReason.InvalidFrameworkLogLevel)]
+    [InlineData("""{"Key":"REPLACE_ME"}""", ClcConfigurationErrorReason.UnreplacedPlaceholder)]
+    public void RejectedFilePreservesSnapshotPathsAndToken(string? json, ClcConfigurationErrorReason reason)
+    {
+        using var fixture = new BootstrapFixture();
+        var builder = fixture.CreateBuilder();
+        fixture.WriteConfiguration("""{"Required":"first","urls":"original"}""");
+        var first = fixture.Load(builder);
+        var token = builder.Configuration.GetReloadToken();
+        if (json is not null) { fixture.WriteConfiguration(json, "second"); }
+
+        var error = Assert.Throws<ClcConfigurationException>(() =>
+            fixture.Load(builder, bootstrap: json is not null, applicationDirectoryName: "second"));
+        Assert.Equal(reason, error.Reason);
+        Assert.False(token.HasChanged);
+        Assert.Same(first, builder.GetClcApplicationPaths());
+        Assert.Equal("first", builder.Configuration["Required"]);
+        Assert.Equal("original", builder.Configuration["urls"]);
+    }
+
+    [Fact]
+    public void ThrowingSubscriberLeavesReplacementCommittedAndAllowsRetry()
+    {
+        using var fixture = new BootstrapFixture();
+        var builder = fixture.CreateBuilder();
+        builder.Configuration["http_ports"] = "8080";
+        fixture.WriteConfiguration("""{"Required":"first","http_ports":"9000"}""");
+        fixture.Load(builder);
+        var failure = new InvalidOperationException("subscriber");
+        using var subscription = builder.Configuration.GetReloadToken().RegisterChangeCallback(_ => throw failure, null);
+        fixture.WriteConfiguration("""{"Required":"second"}""", "second");
+
+        var error = Assert.Throws<AggregateException>(() => fixture.Load(builder, applicationDirectoryName: "second"));
+
+        Assert.Same(failure, Assert.Single(error.Flatten().InnerExceptions));
+        Assert.Equal("second", builder.Configuration["Required"]);
+        Assert.Equal("second", builder.GetClcApplicationPaths().ApplicationDirectoryName);
+        Assert.Equal("8080", builder.Configuration["http_ports"]);
+        subscription.Dispose();
+        fixture.WriteConfiguration("""{"Required":"third"}""", "third");
+        fixture.Load(builder, bootstrap: false, applicationDirectoryName: "third");
+        Assert.Equal("third", builder.Configuration["Required"]);
+        Assert.Equal("third", builder.GetClcApplicationPaths().ApplicationDirectoryName);
+        Assert.Equal("8080", builder.Configuration["http_ports"]);
     }
 
     private sealed class SnapshotOptions
@@ -254,9 +436,11 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
         var builder = fixture.CreateBuilder(web);
         var paths = fixture.Load(builder);
 
+        var token = builder.Configuration.GetReloadToken();
         var error = Assert.Throws<ClcConfigurationException>(() =>
             fixture.Load(builder, applicationDirectoryName: "clc-new-bootstrap-test"));
 
+        Assert.False(token.HasChanged);
         Assert.Equal(ClcConfigurationErrorReason.ConfigurationCreated, error.Reason);
         Assert.Same(paths, builder.GetClcApplicationPaths());
     }
@@ -451,6 +635,7 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
         const string nextJson = """{"Value":"locked"}""";
         fixture.WriteConfiguration(nextJson, nextName);
         var nextPath = fixture.ResolvePaths(nextName).ConfigurationFilePath;
+        var token = builder.Configuration.GetReloadToken();
         ClcConfigurationException error;
         using (File.Open(nextPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
@@ -459,6 +644,7 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
 
         Assert.Equal(ClcConfigurationErrorReason.UnreadableFile, error.Reason);
         Assert.Equal(nextPath, error.FilePath);
+        Assert.False(token.HasChanged);
         Assert.Null(error.InnerException);
         Assert.Equal(nextJson, File.ReadAllText(nextPath));
         Assert.Equal("previous", builder.Configuration["Value"]);
@@ -554,7 +740,8 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
 
         Assert.Same(failure, Assert.Single(error.Flatten().InnerExceptions));
         Assert.Equal("{}", File.ReadAllText(fixture.ConfigurationPath));
-        Assert.Throws<InvalidOperationException>(() => builder.GetClcApplicationPaths());
+        Assert.Single(builder.Configuration.Sources);
+        Assert.Equal(fixture.ConfigurationPath, builder.GetClcApplicationPaths().ConfigurationFilePath);
     }
 
     [Fact]
@@ -722,10 +909,12 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
         var builder = fixture.CreateBuilder();
         var previous = fixture.Load(builder);
         File.WriteAllText(fixture.SettingsPath, """{"ClcConfiguration":{"ApplicationDirectoryName":""" + value + "}}");
+        var token = builder.Configuration.GetReloadToken();
         foreach (var bootstrap in new[] { true, false })
         {
             var error = Assert.Throws<ClcConfigurationException>(() => fixture.Load(builder, bootstrap: bootstrap));
             Assert.Equal(ClcConfigurationErrorReason.InvalidApplicationDirectoryOverride, error.Reason);
+            Assert.False(token.HasChanged);
             Assert.Equal(fixture.SettingsPath, error.FilePath);
             Assert.Contains("ClcConfiguration:ApplicationDirectoryName", error.Message);
             Assert.DoesNotContain("SECRET", error.ToString());
