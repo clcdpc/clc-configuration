@@ -92,7 +92,7 @@ def validate_package(package_path: Path, expected_version: str) -> str:
             raise ValueError(f"Failed to validate '{assembly_path}'.")
 
     digest = hashlib.sha256(package_path.read_bytes()).hexdigest()
-    checksum_path.write_text(f"{digest}  {package_path.name}\n", encoding="utf-8")
+    checksum_path.write_text(f"{digest}  {package_path.name}\n", encoding="utf-8", newline="\n")
     return digest
 
 

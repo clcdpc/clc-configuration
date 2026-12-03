@@ -28,7 +28,7 @@ def check(package, version, error=None):
     else:
         assert result.returncode == 0, output
         digest = hashlib.sha256(package.read_bytes()).hexdigest()
-        assert sidecar.read_text() == f"{digest}  {package.name}\n"
+        assert sidecar.read_bytes() == f"{digest}  {package.name}\n".encode("utf-8")
     print(f"{package.name}: {error or 'valid checksum'}", flush=True)
 
 
