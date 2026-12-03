@@ -75,15 +75,26 @@ jobs:
           PACKAGE_VERSION: ${{ steps.version.outputs.package_version }}
         run: dotnet build Clc.Configuration.slnx --configuration "$BUILD_CONFIGURATION" --no-restore -p:Version="$PACKAGE_VERSION" -p:PackageVersion="$PACKAGE_VERSION"
 
+      - name: Check packed-consumer version isolation
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.package_version }}
+        run: |
+          find src tests -type f \( -path '*/bin/*' -o -path '*/obj/*' \) -print0 |
+            sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/ordinary-build.sha256"
+          bash scripts/test_package_consumer_versions.sh
+          sha256sum --check --quiet "$RUNNER_TEMP/ordinary-build.sha256"
+
       - name: Test
         env:
           PACKAGE_VERSION: ${{ steps.version.outputs.package_version }}
         run: dotnet test Clc.Configuration.slnx --configuration "$BUILD_CONFIGURATION" --no-build --no-restore -p:Version="$PACKAGE_VERSION" -p:PackageVersion="$PACKAGE_VERSION"
 
-      - name: Check packed-consumer package version handoff
+      - name: Pack ordinary outputs and check package validation
         env:
           PACKAGE_VERSION: ${{ steps.version.outputs.package_version }}
-        run: bash scripts/test_package_consumer_versions.sh
+        run: |
+          dotnet pack "$PACKAGE_PROJECT" --configuration "$BUILD_CONFIGURATION" --no-build --no-restore --output "$PACKAGE_OUTPUT_DIR" -p:Version="$PACKAGE_VERSION" -p:PackageVersion="$PACKAGE_VERSION"
+          python scripts/test_validate_nuget_package.py "$PACKAGE_OUTPUT_DIR/Clc.Configuration.$PACKAGE_VERSION.nupkg" "$PACKAGE_VERSION"
 
   package:
     name: pack and retain NuGet artifact
@@ -124,7 +135,7 @@ jobs:
           PACKAGE_VERSION: ${{ steps.version.outputs.package_version }}
         run: dotnet pack "$PACKAGE_PROJECT" --configuration "$BUILD_CONFIGURATION" --no-restore --output "$PACKAGE_OUTPUT_DIR" -p:Version="$PACKAGE_VERSION" -p:PackageVersion="$PACKAGE_VERSION"
 
-      - name: Validate package metadata and write checksum
+      - name: Validate package metadata and embedded assembly, then write checksum
         run: python3 scripts/validate_nuget_package.py --package "$PACKAGE_OUTPUT_DIR/Clc.Configuration.${{ steps.version.outputs.package_version }}.nupkg" --version "${{ steps.version.outputs.package_version }}"
 
       - name: Upload package artifact
