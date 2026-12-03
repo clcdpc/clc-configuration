@@ -62,21 +62,33 @@ internal static class ExternalConfigurationLoader
         {
             configuration.TryAdd(setting.Key, setting.Value);
         }
-        var source = new MemoryConfigurationSource { InitialData = configuration };
+        var source = new SnapshotSource { InitialData = configuration };
         if (!hasOriginalSettings)
         {
             OriginalHostSettings.Add(builder, originalSettings);
         }
 
-        if (builder.Sources.Count > 1)
+        if (hasOriginalSettings && builder.Sources.Count == 1 && builder.Sources[0] is SnapshotSource)
         {
+            // ConfigurationManager publishes the new provider before notifying from the setter.
+            recordPaths?.Invoke();
+            builder.Sources[0] = source;
+            return;
+        }
+
+        var root = builder as IConfigurationRoot;
+        // A failed clear can empty Sources before the active providers have been detached.
+        if (builder.Sources.Count > 0 || root is null || root.Providers.Any())
+        {
+            var token = root?.GetReloadToken();
             try
             {
                 builder.Sources.Clear();
             }
-            catch (AggregateException) when (builder is ConfigurationManager && builder.Sources.Count == 0)
+            catch (AggregateException) when (token?.HasChanged == true &&
+                builder.Sources.Count == 0 && root?.Providers.Any() == false)
             {
-                // Clear can notify before first installation. Finish even if that subscriber throws.
+                // The ambient providers are gone and the early notification has already fired.
                 InstallSource();
                 throw;
             }
@@ -85,18 +97,12 @@ internal static class ExternalConfigurationLoader
 
         void InstallSource()
         {
-            // ConfigurationManager publishes the provider and then notifies inside the list mutation.
             recordPaths?.Invoke();
-            if (builder.Sources.Count == 0)
-            {
-                builder.Add(source);
-            }
-            else
-            {
-                builder.Sources[0] = source;
-            }
+            builder.Add(source);
         }
     }
+
+    private sealed class SnapshotSource : MemoryConfigurationSource;
 
     private static string ValidateAndNormalizeFilePath(string path)
     {
@@ -111,7 +117,7 @@ internal static class ExternalConfigurationLoader
 
     private static Dictionary<string, string?> CaptureHostSettings(IConfigurationBuilder builder)
     {
-        if (builder is IConfigurationRoot currentConfiguration)
+        if (builder is IConfiguration currentConfiguration)
         {
             return CaptureHostSettings(currentConfiguration);
         }
@@ -127,18 +133,25 @@ internal static class ExternalConfigurationLoader
         }
     }
 
-    private static Dictionary<string, string?> CaptureHostSettings(IConfigurationRoot configuration)
+    private static Dictionary<string, string?> CaptureHostSettings(IConfiguration configuration)
     {
         var settings = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var key in PreservedHostKeys)
         {
-            foreach (var provider in configuration.Providers.Reverse())
+            if (configuration is IConfigurationRoot root)
             {
-                if (provider.TryGet(key, out var value))
+                foreach (var provider in root.Providers.Reverse())
                 {
-                    settings.Add(key, value);
-                    break;
+                    if (provider.TryGet(key, out var value))
+                    {
+                        settings.Add(key, value);
+                        break;
+                    }
                 }
+            }
+            else if (configuration[key] is string value)
+            {
+                settings.Add(key, value);
             }
         }
 

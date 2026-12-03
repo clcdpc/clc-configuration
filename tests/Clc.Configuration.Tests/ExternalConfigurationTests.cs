@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Primitives;
 using Clc.Configuration.Testing;
 
 namespace Clc.Configuration.Tests;
@@ -464,6 +465,40 @@ public sealed class ExternalConfigurationTests
         Assert.Equal("first", firstResult["urls"]);
         Assert.Null(secondResult["urls"]);
         Assert.Equal("override", original["urls"]);
+    }
+
+    [Fact]
+    public void TestingReplacementLeavesWrappedLiveConfigurationUsable()
+    {
+        using var live = new ConfigurationManager();
+        live["urls"] = "original";
+        var wrapper = new LiveConfigurationWrapper(live);
+
+        wrapper.AddClcConfigurationForTesting(new Dictionary<string, string?> { ["Required"] = "new" });
+
+        Assert.Equal("new", live["Required"]);
+        Assert.Equal("original", live["urls"]);
+    }
+
+    private sealed class LiveConfigurationWrapper(ConfigurationManager live) : IConfigurationManager
+    {
+        private IConfigurationBuilder Builder => live;
+        private IConfiguration Configuration => live;
+
+        public IList<IConfigurationSource> Sources => Builder.Sources;
+        public IDictionary<string, object> Properties => Builder.Properties;
+        public string? this[string key] { get => Configuration[key]; set => Configuration[key] = value; }
+
+        public IConfigurationBuilder Add(IConfigurationSource source)
+        {
+            Builder.Add(source);
+            return this;
+        }
+
+        public IConfigurationRoot Build() => Builder.Build();
+        public IConfigurationSection GetSection(string key) => Configuration.GetSection(key);
+        public IEnumerable<IConfigurationSection> GetChildren() => Configuration.GetChildren();
+        public IChangeToken GetReloadToken() => Configuration.GetReloadToken();
     }
 
     [Fact]

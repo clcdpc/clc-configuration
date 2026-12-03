@@ -110,6 +110,92 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
         Assert.Single(builder.Configuration.Sources);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InitialInstallationRetriesProviderCleanupBeforePublishing(bool aggregate)
+    {
+        using var fixture = new BootstrapFixture();
+        var builder = fixture.CreateBuilder();
+        using var configuration = (ConfigurationManager)builder.Configuration;
+        IConfigurationRoot root = configuration;
+        configuration.Sources.Clear();
+        configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["urls"] = "original" });
+        Exception failure = aggregate
+            ? new AggregateException("provider cleanup")
+            : new ApplicationException("provider cleanup");
+        ((IConfigurationBuilder)configuration).Add(new FailingCleanupSource(failure));
+        fixture.WriteConfiguration("""{"Required":"new"}""");
+        var token = root.GetReloadToken();
+
+        Assert.Same(failure, Record.Exception(() => fixture.Load(builder)));
+        Assert.False(token.HasChanged);
+        Assert.Throws<InvalidOperationException>(() => builder.GetClcApplicationPaths());
+        Assert.Null(configuration["Required"]);
+
+        var paths = fixture.Load(builder);
+        Assert.Single(root.Providers);
+        Assert.Null(configuration["AmbientOnly"]);
+        Assert.Equal("original", configuration["urls"]);
+        Assert.Equal("new", configuration["Required"]);
+        Assert.Same(paths, builder.GetClcApplicationPaths());
+    }
+
+    [Fact]
+    public void InitialInstallationWithOneSourceDoesNotRecordPathsWhenCleanupFails()
+    {
+        using var fixture = new BootstrapFixture();
+        var builder = fixture.CreateBuilder();
+        using var configuration = (ConfigurationManager)builder.Configuration;
+        configuration.Sources.Clear();
+        var failure = new AggregateException("provider cleanup");
+        ((IConfigurationBuilder)configuration).Add(new FailingCleanupSource(failure));
+        fixture.WriteConfiguration("""{"Required":"new"}""");
+        var token = ((IConfiguration)configuration).GetReloadToken();
+
+        Assert.Same(failure, Assert.Throws<AggregateException>(() => fixture.Load(builder, bootstrap: false)));
+        Assert.Throws<InvalidOperationException>(() => builder.GetClcApplicationPaths());
+        Assert.False(token.HasChanged);
+        Assert.Equal("old", configuration["AmbientOnly"]);
+
+        var paths = fixture.Load(builder, bootstrap: false);
+        Assert.Null(configuration["AmbientOnly"]);
+        Assert.Equal("new", configuration["Required"]);
+        Assert.Same(paths, builder.GetClcApplicationPaths());
+    }
+
+    private sealed class FailingCleanupSource(Exception failure) : IConfigurationSource
+    {
+        public IConfigurationProvider Build(IConfigurationBuilder builder) => new Provider(failure);
+
+        private sealed class Provider(Exception failure) : ConfigurationProvider, IConfigurationProvider
+        {
+            public override void Load() => Data["AmbientOnly"] = "old";
+
+            IChangeToken IConfigurationProvider.GetReloadToken() => new Token(failure);
+        }
+
+        private sealed class Token(Exception failure) : IChangeToken
+        {
+            public bool HasChanged => false;
+            public bool ActiveChangeCallbacks => true;
+
+            public IDisposable RegisterChangeCallback(Action<object?> callback, object? state) => new Registration(failure);
+        }
+
+        private sealed class Registration(Exception failure) : IDisposable
+        {
+            private bool disposed;
+
+            public void Dispose()
+            {
+                if (disposed) { return; }
+                disposed = true;
+                throw failure;
+            }
+        }
+    }
+
     [Fact]
     public void AdditionalSourcesMustBeRemovedBeforeReplacement()
     {

@@ -164,7 +164,7 @@ Each startup initialization reads the selected ProgramData `application.json` on
 
 The first successful replacement captures these defaults for that configuration builder. On every subsequent file or in-memory test replacement, an omitted listener key falls back to its original value, or is absent if the host supplied none. An explicit null or empty value in the new settings overrides a default.
 
-Run the first initialization early, before subscribing to reloads or registering services that read configuration. When the host has several ambient sources, .NET can notify subscribers once while those sources are being cleared and again when the initial snapshot is installed.
+Run the first initialization early, before subscribing to reloads or registering services that read configuration. When the host has ambient sources, .NET can notify subscribers once while those sources are being cleared and again when the initial snapshot is installed.
 
 Each subsequent initialization replaces the complete snapshot and sends one host configuration reload notification. Subscribers can read the new values, listener settings, and recorded paths in that callback. If a subscriber throws, the exception propagates and the committed values and paths remain active. Remove any extra configuration sources added since setup before repeating initialization. Use these methods sequentially during startup. File changes take effect on restart.
 

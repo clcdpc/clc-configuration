@@ -8,7 +8,7 @@ namespace Clc.Configuration;
 /// Single-file deployments use the directory containing the deployed executable, including when .NET extracts the bundle.
 /// Each replacement applies the snapshot over the builder's original hosting listener defaults
 /// and preserves .NET JSON configuration lookup and binding semantics.
-/// Initialize sequentially during startup, before subscribing to changes. Clearing multiple ambient sources
+/// Initialize sequentially during startup, before subscribing to changes. Clearing ambient sources
 /// during first setup can notify before the initial snapshot is available. Later initializations replace
 /// the complete snapshot and notify once, with the corresponding paths available in the callback.
 /// Validation failures and bootstrap creation preserve prior state. A subscriber exception propagates
