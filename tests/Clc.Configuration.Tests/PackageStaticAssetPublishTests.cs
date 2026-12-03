@@ -118,8 +118,9 @@ public sealed partial class PackageConsumerTests
         document.Root!.SetAttributeValue("Sdk", "Microsoft.NET.Sdk.Web");
         document.Root.Add(XElement.Parse("""
             <ItemGroup>
-              <DotNetPublishFiles Include="../palette.json" DestinationRelativePath="nested/Application.Json"
-                                  Exclude="$(ExcludeFixture)" />
+              <DotNetPublishFiles Include="../palette.json" DestinationRelativePath="nested/Application.Json">
+                <Exclude>$(ExcludeFixture)</Exclude>
+              </DotNetPublishFiles>
               <DotNetPublishFiles Include="../example.json" DestinationRelativePath="nested/example.json" />
             </ItemGroup>
             """));
