@@ -13,18 +13,18 @@ using Clc.Configuration;
 
 public static class Program
 {
-    private const string ApplicationDirectoryName = "clc-ssrs-web";
+    private static readonly ClcApplication Application = ClcApplication.Standard("ssrs-web");
 
     public static int Main(string[] args)
     {
         // Optional: opt in before logging, host construction, or operational configuration reads.
-        if (ClcConfigurationCommandLine.TryHandle(args, ApplicationDirectoryName, out var exitCode))
+        if (ClcConfigurationCommandLine.TryHandle(args, Application, out var exitCode))
         {
             return exitCode;
         }
 
         var builder = WebApplication.CreateBuilder(args);
-        builder.AddClcConfiguration(ApplicationDirectoryName);
+        builder.AddClcConfiguration(Application);
 
         builder.Services.AddOptions<MyOptions>()
             .Bind(builder.Configuration.GetSection("MyOptions"));
@@ -36,23 +36,35 @@ public static class Program
 }
 ```
 
-The default application directory name belongs in `Program.cs` so the deployment convention is visible alongside startup. It must be one portable directory name containing valid Unicode and measuring at most 255 bytes in UTF-8. Absolute paths, path separators, traversal names, invalid filename characters, and Windows reserved device names (including names followed by extensions) are rejected.
+Declare the canonical ID once in `Program.cs`. Use the repository name, normally lowercase kebab-case. Keep any existing `clc-` prefix. The package never adds or strips one. The entire ID must match the deployment grammar `[a-z0-9][a-z0-9-]{0,63}`. Windows device names are also rejected. Validation runs at `Standard`, even when a deployment override exists.
+
+| Startup argument | Default configuration file on a typical Windows host |
+| --- | --- |
+| `ClcApplication.Standard("clc-api")` | `C:\ProgramData\clc\clc-api\Config\application.json` |
+| `ClcApplication.Standard("ssrs-web")` | `C:\ProgramData\clc\ssrs-web\Config\application.json` |
+| `ClcApplication.Standard("carousels")` | `C:\ProgramData\clc\carousels\Config\application.json` |
+| Legacy string `"clc-api"` | `C:\ProgramData\clc-api\Config\application.json` |
+| Legacy string `"clc-ssrs-web"` | `C:\ProgramData\clc-ssrs-web\Config\application.json` |
+
+Upgrading the package alone preserves the existing string layout. See [migration steps](#migrating-an-existing-application) before opting in.
 
 ## Optional deployment-specific directory name
 
-Two deployments can run identical binaries in **Production** and use different operational settings. For example, an application that calls `AddClcConfiguration("clc_api")` ordinarily reads `C:\ProgramData\clc_api\Config\application.json`. In the preview deployment only, place this in the regular `appsettings.json` beside the published application:
+Two deployments can run identical binaries in **Production** and use different operational settings. For example, an application that calls `AddClcConfiguration(ClcApplication.Standard("clc-api"))` ordinarily reads `C:\ProgramData\clc\clc-api\Config\application.json`. In the preview deployment only, place this in the regular `appsettings.json` beside the published application:
 
 ```json
 {
   "ClcConfiguration": {
-    "ApplicationDirectoryName": "clc_api-preview"
+    "ApplicationDirectoryName": "clc-api-preview"
   }
 }
 ```
 
-Preview now reads `C:\ProgramData\clc_api-preview\Config\application.json`. Startup, first-run bootstrap, and command-line discovery all read the nested property from the deployment-local `appsettings.json`. For framework-dependent and self-contained folder deployments, including IIS, this is the application base directory. For single-file deployments, place the file beside the deployed executable. With `IncludeAllContentForSelfExtract` enabled, .NET can use an extraction cache as its application base directory. The identity file is still read beside the executable, whether launched by absolute path, relative path, or filename through PATH. The working directory, host content root, environment-specific files, User Secrets, environment variables, command-line values, and previously registered providers cannot select the directory. The host keeps its original environment and content root.
+Preview now reads `C:\ProgramData\clc\clc-api-preview\Config\application.json`. Startup, first-run bootstrap, and command-line discovery all read the nested property from the deployment-local `appsettings.json`. For framework-dependent and self-contained folder deployments, including IIS, this is the application base directory. For single-file deployments, place the file beside the deployed executable. With `IncludeAllContentForSelfExtract` enabled, .NET can use an extraction cache as its application base directory. The identity file is still read beside the executable, whether launched by absolute path, relative path, or filename through PATH. The working directory, host content root, environment-specific files, User Secrets, environment variables, command-line values, and previously registered providers cannot select the directory. The host keeps its original environment and content root.
 
-An absent file, section, or property uses the code-defined default. A present file must be a readable JSON object. Ordinary JSON comments, trailing commas, and case-insensitive property names are supported. The same bounded JSON reader handles both files (4 MiB, maximum depth 32). The section must be an object and the property must be a string that meets the same portable-name rules as the required default. Explicit nulls, empty or whitespace-only names, invalid names, and duplicate case-insensitive definitions of either the section or the property stop resolution. Values are validated as supplied.
+Only the final segment changes. The ID remains `clc-api` and the effective root stays under lowercase `clc`. A legacy call with the same override stays directly under CommonApplicationData. Legacy names and both layouts' overrides accept one portable Unicode directory name of at most 255 UTF-8 bytes. Absolute paths, separators, traversal, control characters, drive or stream syntax, unsafe trailing spaces or dots and Windows device names are rejected.
+
+An absent file, section, or property uses the code-defined default. A present file must be a readable JSON object. Ordinary JSON comments, trailing commas, and case-insensitive property names are supported. The same bounded JSON reader handles both files (4 MiB, maximum depth 32). The section must be an object and the property must be a portable directory name. Explicit nulls, empty or whitespace-only names, invalid names, and duplicate case-insensitive definitions of either the section or the property stop resolution. Values are validated as supplied.
 
 An invalid override stops initialization before either operational directory is used. If the host itself reads malformed JSON while creating its builder, it can report its own parse error before the CLC extension runs. A valid override selects only that directory, even if the default has a working configuration. Normal startup fails if the selected operational file is missing. Bootstrap can create it there. The identity lookup adds no provider or watcher. Unrelated local settings are discarded with the existing providers, subject to the listener controls below. An identically named key in the external file is ordinary application data. Restart the application after changing either file.
 
@@ -63,12 +75,15 @@ Configuration initialization records the effective deployment's `ClcApplicationP
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
 
-builder.AddClcConfiguration("clc-ssrs-web");
+builder.AddClcConfiguration(ClcApplication.Standard("clc-api"));
+builder.AddClcLogging(); // Optional with a Clc.Logging reference and using Clc.Logging.
 
 var paths = builder.GetClcApplicationPaths();
 ```
 
-Provide the application directory name once during configuration initialization. After `AddClcConfiguration` or `AddClcConfigurationWithBootstrap` succeeds, downstream libraries such as Clc.Logging can retrieve the established paths from that builder without independently resolving or defining the application identity. This also works with Generic Host builders.
+After successful configuration or bootstrap, Clc.Logging reads the registered `ApplicationDataDirectory` without another identity argument. Downstream code should use this effective root or the `LogsDirectory` and `KeysDirectory` properties directly. Resolving the directory name again as a string would select the legacy layout.
+
+For standard applications, `ApplicationId` and `CanonicalApplicationDataDirectory` describe the ID and root before any override. Both are null for legacy calls. `ApplicationDirectoryName` always identifies the selected storage segment.
 
 `GetClcApplicationPaths` returns the paths from that host builder's latest committed file snapshot without accessing the filesystem. Calling it before the first file snapshot is installed throws `InvalidOperationException`. A file or identity validation failure, or bootstrap's `ConfigurationCreated` stop, preserves the previous values and paths and sends no reload notification. An in-memory test replacement preserves any existing path registration.
 
@@ -81,7 +96,7 @@ using Clc.Configuration;
 using Microsoft.Extensions.Hosting;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.AddClcConfiguration("clc-scheduler-worker");
+builder.AddClcConfiguration(ClcApplication.Standard("carousels"));
 builder.Services.AddHostedService<Worker>();
 using var host = builder.Build();
 await host.RunAsync();
@@ -91,17 +106,20 @@ await host.RunAsync();
 
 For a Windows service, retain the application's usual `AddWindowsService` registration and `Microsoft.Extensions.Hosting.WindowsServices` dependency. This library does not install or manage services. Workers need only the .NET 10 base runtime. Reference `Microsoft.Extensions.Hosting` in the worker application to construct and run its host; the library depends on the hosting abstractions and configuration packages. Web applications continue to get ASP.NET Core from the Web SDK. Migrating a worker that currently merges environment files or variables requires explicitly adopting the authoritative-file contract below.
 
-The concrete builder overloads now use `TBuilder : IHostApplicationBuilder`, retaining fluent web and worker return types without referencing ASP.NET assemblies. Existing ordinary source call sites remain compatible; recompile consumers when upgrading because the former concrete `WebApplicationBuilder` overload signatures have changed. The existing `IHostApplicationBuilder` overloads remain available.
+The generic overloads preserve concrete web and worker return types without referencing ASP.NET assemblies. Existing string signatures remain available. Specify the intended type if passing an untyped `default` literal to disambiguate overloads. A default-initialized `ClcApplication` cannot select a directory.
 
 ## File convention
 
-The library resolves the OS-level `Environment.SpecialFolder.CommonApplicationData` directory and reads:
+Windows and Linux use `Environment.SpecialFolder.CommonApplicationData`. Each layout selects exactly one file.
 
 ```text
-<CommonApplicationData>/<application directory name>/Config/application.json
+Standard   <CommonApplicationData>/clc/<effective segment>/Config/application.json
+Legacy     <CommonApplicationData>/<effective segment>/Config/application.json
 ```
 
-By default, `AddClcConfiguration("clc-ssrs-web")` reads the `clc-ssrs-web/Config/application.json` file beneath ProgramData on Windows and the common application data directory on Linux. The same path is used in every ASP.NET Core environment. Normal loading does not select environment-specific files, create a replacement file, or change the CommonApplicationData root.
+The shared parent is lowercase `clc`. Startup never probes a second layout, falls back to the default when an override is present, or merges configurations. Ordinary reads create nothing. A missing file reports `MissingFile` and the selected path.
+
+Standard reads and bootstrap reject symbolic links, junctions, other reparse points and file/directory conflicts from the shared parent through `Config/application.json` as `UnreadableFile`. Operators must protect the common root, shared parent and application directories against unauthorized replacement during access. Path checks cannot prevent concurrent malicious renames. The package does not set ownership, change ACLs or provision Logs or Keys.
 
 Provision `application.json` before starting the application and grant the application identity read access. Alternatively, explicitly opt into the starter-file helper below. The package does not supply application-specific settings.
 
@@ -110,9 +128,9 @@ Provision `application.json` before starting the application and grant the appli
 Web applications and Generic Host workers can use this **instead of** `AddClcConfiguration`:
 
 ```csharp
-builder.AddClcConfigurationWithBootstrap(ApplicationDirectoryName);
+builder.AddClcConfigurationWithBootstrap(Application);
 // Or select another example, absolute or relative to builder.Environment.ContentRootPath:
-// builder.AddClcConfigurationWithBootstrap(ApplicationDirectoryName, "templates/example.json");
+// builder.AddClcConfigurationWithBootstrap(Application, "templates/example.json");
 ```
 
 The helper reads and validates the operational `Config/application.json` first. Unreadable or invalid configuration reports the operational path and its failure reason. A directory or dangling link at that path reports `UnreadableFile`. Only when the operational file is genuinely missing does the helper create the directory and copy `<ContentRootPath>/config/example.json` byte for byte to a unique temporary file in `Config`. It closes the copy before publishing it at the final path without overwriting. On Unix this step requires a filesystem that supports hard links. An interruption during copying can leave a temporary file. The next attempt uses a fresh name.
@@ -131,7 +149,7 @@ Use `None`/`Include` as appropriate for the consuming project and remove any con
 
 ## Application data paths and command-line discovery
 
-`ClcApplicationPaths.Resolve(ApplicationDirectoryName)` returns absolute `ApplicationDataDirectory`, `ConfigurationDirectory`, and `ConfigurationFilePath` properties for the exact name supplied. It validates the name independently of the deployment's optional `appsettings.json`. The application data directory is `<CommonApplicationData>/<application directory name>`, not the executable or content directory. Resolution neither reads configuration nor creates files or directories; it works before `application.json` is provisioned. It does not establish existence, access permissions, or deployment readiness. Logs, keys, ACLs, and provisioning beyond the optional starter file remain application-owned.
+For hostless standard discovery, `ClcApplicationPaths.Resolve(application)` reads the optional deployment-local override. Legacy `ClcApplicationPaths.Resolve("clc-ssrs-web")` resolves the exact directory name independently of that file. Both return absolute paths including `ConfigurationDirectory` and `ConfigurationFilePath` without reading operational settings, verifying permissions or creating directories. After startup use `builder.GetClcApplicationPaths()` to reuse the committed selection.
 
 Applications can explicitly opt in with the early `TryHandle` call shown above. On `true`, return its exit code immediately, including failures. Do not put this call after logger initialization or `WebApplication.CreateBuilder`; `AddClcConfiguration` does not automatically handle commands or terminate the process.
 
@@ -219,7 +237,9 @@ catch (ClcConfigurationException error)
 }
 ```
 
-`Load("clc-ssrs-web")` reads the conventional CommonApplicationData path for that explicit name. Neither reader method inspects the calling tool's `appsettings.json`. Run the target application's discovery command first and use its result to construct the path for validation. `LoadFromFile` accepts an explicit absolute path for the existing deployment validation flow and parser tests. Both return an in-memory snapshot. The example's `DatabaseOptions`, validation method, and response methods are application-owned; the library does not validate application sections, database access, key compatibility, or configuration revisions.
+Inside the application, `ClcConfigurationReader.Load(ClcApplication.Standard("ssrs-web"))` uses the same deployment-local override and standard path as startup. It reads one snapshot without bootstrap. Legacy `Load("clc-ssrs-web")` reads the exact legacy directory and ignores overrides.
+
+A separate validation tool has its own deployment directory. Run the target application's discovery command and use `LoadFromFile` with the selected absolute file path as shown above. That explicit parser API validates the supplied directory name and reads the specified file without resolving a layout or consulting the tool's `appsettings.json`. The caller selects a trusted path. The example's options, validation and response methods belong to the application.
 
 This operation does not construct a web host, start listeners or background services, initialize logging, generate keys, or modify files. It checks the file under the caller's identity. A successful check does not prove that the IIS identity can read or decrypt every value, or that external services are available. Normal startup still reads and validates the conventional file under the actual runtime identity.
 
@@ -301,8 +321,8 @@ Only `false` disables the guard. It checks filenames in the standard SDK publish
 
 The deployment process must **preserve or stamp the deployment-local `appsettings.json` on every deployment**, before discovery, validation, or startup. Replacing the preview file with ordinary publish output can silently reselect the code-defined default. Clc.Configuration leaves stamping and preservation to deployment tooling.
 
-1. On a test machine, publish one command-capable application with a known default, such as `clc_api`. Copy the same output into two separate deployment directories. Set both hosts to Production.
-2. Leave the first deployment on its default. Stamp the preview deployment with the JSON above. From a third directory, run `dotnet "<absolute path to each application DLL>" --clc-appdata-directory` for each folder deployment, or pass the same flag directly to each single-file executable. Verify the reported directory names are `clc_api` and `clc_api-preview`.
+1. On a test machine, publish one command-capable application with a known default, such as `ClcApplication.Standard("clc-api")`. Copy the same output into two separate deployment directories. Set both hosts to Production.
+2. Leave the first deployment on its default. Stamp the preview deployment with the JSON above. From a third directory, run `dotnet "<absolute path to each application DLL>" --clc-appdata-directory` for each folder deployment, or pass the same flag directly to each single-file executable. Verify the reported paths end in `clc/clc-api` and `clc/clc-api-preview`.
 3. Under each reported directory, provision `Config/application.json` with its own harmless `DeploymentProbe` value and grant the runtime identity read access. Start each app and inspect `builder.Configuration["DeploymentProbe"]` and `builder.GetClcApplicationPaths().ApplicationDataDirectory` after initialization. Each value should identify its deployment and each path should match discovery.
 4. Redeploy the original output to both directories, preserving or reapplying the preview stamp. Repeat discovery and restart both applications. Verify the same paths and probe values.
 
@@ -356,6 +376,13 @@ No GitHub Release object is needed. The tag starts Windows and Linux build/test 
 
 Published package versions are immutable. A duplicate-version conflict fails the publish step and requires operator investigation. If an earlier upload may have succeeded, verify the existing package before deciding how to proceed.
 
-## Adoption notes
+## Migrating an existing application
 
-Each application should add the package, declare its own directory name in `Program.cs`, call the extension before dependent service registration, provision its external `application.json`, and retain application-specific binding and validation in that application. The package does not migrate any existing application.
+**The package never migrates existing application data automatically.**
+
+1. Record each deployment's current root and override. Back up configuration, Data Protection keys and logs. Stop writers for the cutover and retain the original data for rollback.
+2. Upgrade the package and pass the same `ClcApplication` to discovery and startup. For example, explicitly map the old directory `clc-ssrs-web` to `ClcApplication.Standard("ssrs-web")`. Keep `clc-api` as `ClcApplication.Standard("clc-api")`. Review local and preview overrides.
+3. Run the new binary with `--clc-appdata-directory` before startup. Provision the reported root and permissions. Securely copy the authoritative `Config/application.json`, preserve the complete key ring and its protection settings, and retain or archive logs according to policy. Keep the Data Protection application discriminator stable for existing protected data. Point application-owned key storage and logging at the effective paths.
+4. Verify file access under the service identity, configuration validation, key continuity and log destinations. Start the migrated version and confirm its registered paths match discovery.
+
+Clc.Deployment should mirror the lowercase parent, exact canonical ID, portable override segment and `Config`, `Logs`, `Keys` spelling. Preserve deployment stamps, rely on the target binary's discovery result for mixed-version fleets, and provision access separately.

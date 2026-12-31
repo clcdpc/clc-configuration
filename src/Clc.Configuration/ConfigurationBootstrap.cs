@@ -7,13 +7,13 @@ internal static class ConfigurationBootstrap
 {
     internal static void AddFromFile(
         IHostApplicationBuilder builder,
-        string applicationDirectoryName,
-        string configurationPath,
+        ClcApplicationPaths paths,
         string? exampleConfigurationPath,
         Action recordPaths)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        ClcApplicationPaths.ValidateApplicationDirectoryName(applicationDirectoryName);
+        paths.CheckConfigurationPath();
+        var configurationPath = paths.ConfigurationFilePath;
 
         Dictionary<string, string?> configuration;
         try
@@ -23,7 +23,7 @@ internal static class ConfigurationBootstrap
         catch (ClcConfigurationException error) when (error.Reason == ClcConfigurationErrorReason.MissingFile)
         {
             var examplePath = ResolveExamplePath(builder.Environment.ContentRootPath, exampleConfigurationPath);
-            CreateConfiguration(examplePath, configurationPath);
+            CreateConfiguration(examplePath, paths);
             throw Error(ClcConfigurationErrorReason.ConfigurationCreated, configurationPath);
         }
 
@@ -47,7 +47,7 @@ internal static class ConfigurationBootstrap
             exampleConfigurationPath ?? Path.Combine("config", "example.json")));
     }
 
-    private static void CreateConfiguration(string examplePath, string configurationPath)
+    private static void CreateConfiguration(string examplePath, ClcApplicationPaths paths)
     {
         FileStream source;
         try
@@ -65,17 +65,20 @@ internal static class ConfigurationBootstrap
 
         using (source)
         {
-            CopyConfiguration(source, configurationPath);
+            CopyConfiguration(source, paths);
         }
     }
 
-    internal static void CopyConfiguration(Stream source, string configurationPath)
+    internal static void CopyConfiguration(Stream source, ClcApplicationPaths paths)
     {
-        var directory = Path.GetDirectoryName(configurationPath)!;
+        var directory = paths.ConfigurationDirectory;
+        var configurationPath = paths.ConfigurationFilePath;
         string? ownedTempPath = null;
         try
         {
+            paths.CheckConfigurationPath();
             Directory.CreateDirectory(directory);
+            paths.CheckConfigurationPath();
             var tempPath = Path.Combine(directory, Path.GetRandomFileName());
             using (var destination = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
@@ -83,6 +86,7 @@ internal static class ConfigurationBootstrap
                 source.CopyTo(destination);
             }
 
+            paths.CheckConfigurationPath();
             if (OperatingSystem.IsWindows())
             {
                 File.Move(tempPath, configurationPath, overwrite: false);
@@ -103,8 +107,15 @@ internal static class ConfigurationBootstrap
         {
             if (ownedTempPath is not null)
             {
-                try { File.Delete(ownedTempPath); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                try
+                {
+                    paths.CheckConfigurationPath();
+                    File.Delete(ownedTempPath);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or ClcConfigurationException)
+                {
+                    // Never follow a redirected directory to clean up an interrupted copy.
+                }
             }
         }
     }
