@@ -8,6 +8,16 @@ public static class ClcConfigurationCommandLine
 {
     private const string ApplicationDataDirectoryOption = "--clc-appdata-directory";
 
+    /// <summary>Handles standalone directory discovery using the same standard identity and deployment override as startup.</summary>
+    /// <remarks>Call before host creation. Return exitCode immediately when handled, including on failure.</remarks>
+    public static bool TryHandle(
+        string[] args,
+        ClcApplication application,
+        out int exitCode,
+        TextWriter? standardOutput = null,
+        TextWriter? standardError = null) =>
+        TryHandleCore(args, () => ClcApplicationPaths.Resolve(application), out exitCode, standardOutput, standardError);
+
     /// <summary>Prints the application data directory for the standalone discovery command.</summary>
     /// <param name="args">The application's unchanged command-line arguments.</param>
     /// <param name="applicationDirectoryName">The same default directory name used by normal startup.</param>
@@ -26,7 +36,15 @@ public static class ClcConfigurationCommandLine
         string applicationDirectoryName,
         out int exitCode,
         TextWriter? standardOutput = null,
-        TextWriter? standardError = null)
+        TextWriter? standardError = null) =>
+        TryHandleCore(args, () => ApplicationDirectoryResolver.Resolve(applicationDirectoryName), out exitCode, standardOutput, standardError);
+
+    private static bool TryHandleCore(
+        string[] args,
+        Func<ClcApplicationPaths> resolve,
+        out int exitCode,
+        TextWriter? standardOutput,
+        TextWriter? standardError)
     {
         ArgumentNullException.ThrowIfNull(args);
         exitCode = 0;
@@ -50,7 +68,7 @@ public static class ClcConfigurationCommandLine
         string directory;
         try
         {
-            directory = ApplicationDirectoryResolver.Resolve(applicationDirectoryName).ApplicationDataDirectory;
+            directory = resolve().ApplicationDataDirectory;
         }
         catch (ClcConfigurationException error)
         {

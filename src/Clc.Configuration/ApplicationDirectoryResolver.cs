@@ -10,11 +10,17 @@ internal static class ApplicationDirectoryResolver
     internal static ClcApplicationPaths Resolve(string defaultName, string? baseDirectory = null, string? programDataRoot = null)
     {
         ClcApplicationPaths.ValidateApplicationDirectoryName(defaultName);
+        return ResolveCore(defaultName, null, baseDirectory, programDataRoot);
+    }
+
+    internal static ClcApplicationPaths Resolve(ClcApplication application, string? baseDirectory = null, string? programDataRoot = null) =>
+        ResolveCore(application.Id, application, baseDirectory, programDataRoot);
+
+    private static ClcApplicationPaths ResolveCore(string defaultName, ClcApplication? application, string? baseDirectory, string? programDataRoot)
+    {
         var path = Path.Combine(baseDirectory ?? GetDeploymentDirectory(), "appsettings.json");
-        var name = ReadOverride(path) ?? defaultName;
-        return programDataRoot is null
-            ? ClcApplicationPaths.Resolve(name)
-            : ClcApplicationPaths.Resolve(name, programDataRoot);
+        var name = ReadOverride(path, application.HasValue) ?? defaultName;
+        return ClcApplicationPaths.Create(name, programDataRoot, application);
     }
 
     private static string GetDeploymentDirectory()
@@ -78,7 +84,7 @@ internal static class ApplicationDirectoryResolver
         }
     }
 
-    private static string? ReadOverride(string path)
+    private static string? ReadOverride(string path, bool standard)
     {
         // Check the entry itself: opening a dangling symlink reports file-not-found too.
         // File.Exists would also silently treat access errors as an absent override.
@@ -126,7 +132,7 @@ internal static class ApplicationDirectoryResolver
         try
         {
             var name = property.GetString()!;
-            ClcApplicationPaths.ValidateApplicationDirectoryName(name);
+            ClcApplicationPaths.ValidateApplicationDirectoryName(name, standard);
             return name;
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException)

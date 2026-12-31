@@ -136,7 +136,8 @@ public sealed partial class PackageConsumerTests
         var sampleAssembly = Path.Combine(publishRoot, "sample", "Clc.Configuration.Worker.dll");
         var discovery = await RunDotnetAsync(temporaryDirectory.Path,
             [sampleAssembly, "--clc-appdata-directory"], packageCache, dotnet: runtimeHost);
-        Assert.Equal(ClcApplicationPaths.Resolve("clc-configuration-worker").ApplicationDataDirectory + Environment.NewLine,
+        var parent = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "clc");
+        Assert.Equal(Path.Combine(parent, "clc-configuration-worker") + Environment.NewLine,
             discovery.StandardOutput);
         Assert.Empty(discovery.StandardError);
         var previewName = $"clc-worker-preview-{Guid.NewGuid():N}";
@@ -144,9 +145,9 @@ public sealed partial class PackageConsumerTests
             $$"""{"ClcConfiguration":{ "ApplicationDirectoryName":"{{previewName}}" } }""");
         var preview = await RunDotnetAsync(temporaryDirectory.Path,
             [sampleAssembly, "--clc-appdata-directory"], packageCache, dotnet: runtimeHost);
-        Assert.Equal(ClcApplicationPaths.Resolve(previewName).ApplicationDataDirectory + Environment.NewLine, preview.StandardOutput);
+        Assert.Equal(Path.Combine(parent, previewName) + Environment.NewLine, preview.StandardOutput);
         Assert.Empty(preview.StandardError);
-        Assert.False(Directory.Exists(ClcApplicationPaths.Resolve(previewName).ApplicationDataDirectory));
+        Assert.False(Directory.Exists(Path.Combine(parent, previewName)));
         using (var runtime = JsonDocument.Parse(File.ReadAllText(
             Path.Combine(publishRoot, "sample", "Clc.Configuration.Worker.runtimeconfig.json"))))
         {

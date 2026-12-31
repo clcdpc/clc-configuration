@@ -6,10 +6,11 @@ public sealed partial class PackageConsumerTests
 {
     [Theory]
     [InlineData("framework-dependent")]
+    [InlineData("framework-dependent", true)]
     [InlineData("self-contained")]
     [InlineData("single-file")]
     [InlineData("self-extracting")]
-    public async Task PublishedProcessesUseDeploymentLocalIdentity(string mode)
+    public async Task PublishedProcessesUseDeploymentLocalIdentity(string mode, bool standard = false)
     {
         using var temporary = new TemporaryDirectory();
         var root = temporary.Path;
@@ -18,6 +19,7 @@ public sealed partial class PackageConsumerTests
         var dotnet = compatibilityDotnet ?? "dotnet";
         var appHostDotnetRoot = compatibilityDotnet is null ? null : Path.GetDirectoryName(compatibilityDotnet);
         var defaultName = $"clc-published-{Guid.NewGuid():N}";
+        var identity = standard ? $"ClcApplication.Standard(\"{defaultName}\")" : $"\"{defaultName}\"";
         var (project, packageCache) = await CreateReleaseSafeguardConsumer(root, $$"""
             using System.ComponentModel;
             using System.Runtime.InteropServices;
@@ -25,7 +27,7 @@ public sealed partial class PackageConsumerTests
             using Clc.Configuration;
             using Microsoft.Extensions.Hosting;
 
-            const string defaultName = "{{defaultName}}";
+            var application = {{identity}};
             if (args is ["--launch-with-parent-segment", var executable])
             {
                 return NativeLauncher.Run(executable, executable, "--check-native-discovery");
@@ -50,7 +52,7 @@ public sealed partial class PackageConsumerTests
                 }
                 args = ["--clc-appdata-directory"];
             }
-            if (ClcConfigurationCommandLine.TryHandle(args, defaultName, out var exitCode))
+            if (ClcConfigurationCommandLine.TryHandle(args, application, out var exitCode))
             {
                 return exitCode;
             }
@@ -60,7 +62,7 @@ public sealed partial class PackageConsumerTests
                 return 0;
             }
 
-            var paths = ApplicationDirectoryResolver.Resolve(defaultName, programDataRoot: args[0]);
+            var paths = ApplicationDirectoryResolver.Resolve(application, programDataRoot: args[0]);
             var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
             ClcConfigurationBuilderExtensions.AddClcConfiguration(builder, paths);
             Console.WriteLine(builder.GetClcApplicationPaths().ApplicationDataDirectory);
@@ -86,6 +88,10 @@ public sealed partial class PackageConsumerTests
         var second = Path.Combine(root, "deployment-b");
         var cache = Path.Combine(root, "bundle-cache");
         var operationalRoot = Path.Combine(root, "appdata");
+        var storageParent = standard ? Path.Combine(operationalRoot, "clc") : operationalRoot;
+        string ExpectedRoot(string name) => standard
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "clc", name)
+            : ClcApplicationPaths.Resolve(name).ApplicationDataDirectory;
         var executableName = OperatingSystem.IsWindows() ? "Clc.Configuration.Tests.exe" : "Clc.Configuration.Tests";
         CopyTree(publish, first);
         CopyTree(publish, second);
@@ -107,10 +113,10 @@ public sealed partial class PackageConsumerTests
         async Task AssertIdentity(string deployment, string expectedName, string? invocation = null, string? cwd = null)
         {
             var found = await Run(deployment, "--clc-appdata-directory", invocation: invocation, cwd: cwd);
-            Assert.Equal(ClcApplicationPaths.Resolve(expectedName).ApplicationDataDirectory + Environment.NewLine, found.StandardOutput);
+            Assert.Equal(ExpectedRoot(expectedName) + Environment.NewLine, found.StandardOutput);
             Assert.Empty(found.StandardError);
 
-            var paths = ClcApplicationPaths.Resolve(expectedName, operationalRoot);
+            var paths = ClcApplicationPaths.Resolve(expectedName, storageParent);
             Directory.CreateDirectory(paths.ConfigurationDirectory);
             File.WriteAllText(paths.ConfigurationFilePath, $$"""{"Deployment":"{{expectedName}}"}""");
             var initialized = await Run(deployment, operationalRoot, invocation: invocation, cwd: cwd);
@@ -178,7 +184,7 @@ public sealed partial class PackageConsumerTests
             var shim = Path.Combine(toolPath, OperatingSystem.IsWindows() ? toolName + ".exe" : toolName);
             var tool = await RunPackageProcessAsync(workingDirectory, shim, ["--clc-appdata-directory"], packageCache,
                 appHostDotnetRoot: appHostDotnetRoot);
-            Assert.Equal(ClcApplicationPaths.Resolve(defaultName + "-tool").ApplicationDataDirectory + Environment.NewLine,
+            Assert.Equal(ExpectedRoot(defaultName + "-tool") + Environment.NewLine,
                 tool.StandardOutput);
             Assert.Empty(tool.StandardError);
         }

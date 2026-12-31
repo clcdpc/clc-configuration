@@ -312,7 +312,7 @@ public sealed partial class PackageConsumerTests
         var settingsPath = Path.Combine(publishDirectory, "appsettings.json");
         var settings = JsonSerializer.Serialize(new { ClcConfiguration = new { ApplicationDirectoryName = name } });
         File.WriteAllText(settingsPath, settings);
-        var paths = ClcApplicationPaths.Resolve(name);
+        var paths = ClcApplicationPaths.Resolve(ClcApplication.Standard(name));
         Assert.False(Path.Exists(paths.ApplicationDataDirectory));
         var filesBefore = Directory.GetFiles(publishDirectory, "*", SearchOption.AllDirectories).Order().ToArray();
 

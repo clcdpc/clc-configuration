@@ -1,15 +1,14 @@
 using Clc.Configuration;
 
-// Deployments can override this default in appsettings.json beside the published DLL.
-const string applicationDirectoryName = "clc-configuration-worker";
-if (ClcConfigurationCommandLine.TryHandle(args, applicationDirectoryName, out var exitCode))
+var application = ClcApplication.Standard("clc-configuration-worker");
+if (ClcConfigurationCommandLine.TryHandle(args, application, out var exitCode))
 {
     return exitCode;
 }
 
 var builder = Host.CreateApplicationBuilder(args);
 // Optional first-run bootstrap: creates a starter file, then throws so it can be edited.
-builder.AddClcConfigurationWithBootstrap(applicationDirectoryName);
+builder.AddClcConfigurationWithBootstrap(application);
 builder.Services.AddHostedService<Worker>();
 using var host = builder.Build();
 await host.RunAsync();

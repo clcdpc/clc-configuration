@@ -46,7 +46,8 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
         var builder = fixture.CreateBuilder(web);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["urls"] = "http://original.test", ["http_ports"] = "8080"
+            ["urls"] = "http://original.test",
+            ["http_ports"] = "8080"
         });
         builder.Configuration.AddClcConfigurationForTesting(new Dictionary<string, string?> { ["Bytes:3"] = "9" });
         fixture.Load(builder, bootstrap: !web);
@@ -302,7 +303,9 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
 
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["urls"] = "http://original.test", ["http_ports"] = "7100", ["preferHostingUrls"] = ""
+            ["urls"] = "http://original.test",
+            ["http_ports"] = "7100",
+            ["preferHostingUrls"] = ""
         });
         fixture.WriteConfiguration("""
             {"urls":"http://first.test","http_ports":"7101","https_ports":"7443","preferHostingUrls":"true"}
@@ -322,7 +325,9 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
 
         builder.Configuration.AddClcConfigurationForTesting(new Dictionary<string, string?>
         {
-            ["urls"] = "", ["http_ports"] = null, ["preferHostingUrls"] = "false"
+            ["urls"] = "",
+            ["http_ports"] = null,
+            ["preferHostingUrls"] = "false"
         });
         Assert.Equal("", builder.Configuration["urls"]);
         Assert.Null(builder.Configuration["http_ports"]);
@@ -514,12 +519,17 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void BootstrapCleansUpPartialCopiesAndPreservesACompetingDestination(bool competingFile)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void BootstrapCleansUpPartialCopiesAndPreservesACompetingDestination(bool competingFile, bool standard)
     {
         using var fixture = new BootstrapFixture();
-        var path = fixture.ConfigurationPath;
+        var paths = standard
+            ? ApplicationDirectoryResolver.Resolve(ClcApplication.Standard(BootstrapFixture.AppName), fixture.BaseDirectory, fixture.ContentRoot)
+            : fixture.ResolvePaths(BootstrapFixture.AppName);
+        var path = paths.ConfigurationFilePath;
         using var source = new TestCopyStream(destination =>
         {
             destination.Write("partial"u8);
@@ -528,7 +538,7 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
             File.WriteAllText(path, "winner");
         });
 
-        var error = Assert.Throws<ClcConfigurationException>(() => ConfigurationBootstrap.CopyConfiguration(source, path));
+        var error = Assert.Throws<ClcConfigurationException>(() => ConfigurationBootstrap.CopyConfiguration(source, paths));
 
         Assert.Equal(ClcConfigurationErrorReason.BootstrapFailed, error.Reason);
         Assert.Equal(path, error.FilePath);
@@ -753,7 +763,9 @@ public sealed class ConfigurationBootstrapTests(ITestOutputHelper output)
         var builder = fixture.CreateBuilder();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Value"] = "ambient", ["AmbientOnly"] = "removed", ["http_ports"] = "8080"
+            ["Value"] = "ambient",
+            ["AmbientOnly"] = "removed",
+            ["http_ports"] = "8080"
         });
         // No example exists. Even an unusable source option is irrelevant to an existing file.
         fixture.Load(builder, " ");

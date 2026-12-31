@@ -6,6 +6,15 @@ namespace Clc.Configuration;
 /// <remarks>The snapshot preserves .NET JSON configuration lookup and binding semantics.</remarks>
 public static class ClcConfigurationReader
 {
+    /// <summary>Loads the standard application's configuration using the same deployment-local override as startup.</summary>
+    public static IConfiguration Load(ClcApplication application) => Load(ClcApplicationPaths.Resolve(application));
+
+    internal static IConfiguration Load(ClcApplicationPaths paths)
+    {
+        paths.CheckConfigurationPath();
+        return LoadFromFile(paths.ApplicationDirectoryName, paths.ConfigurationFilePath);
+    }
+
     /// <summary>
     /// Loads the conventional ProgramData configuration file for the supplied directory name.
     /// </summary>
