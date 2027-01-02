@@ -136,7 +136,7 @@ public sealed partial class PackageConsumerTests
         var sampleAssembly = Path.Combine(publishRoot, "sample", "Clc.Configuration.Worker.dll");
         var discovery = await RunDotnetAsync(temporaryDirectory.Path,
             [sampleAssembly, "--clc-appdata-directory"], packageCache, dotnet: runtimeHost);
-        var parent = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "clc");
+        var parent = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "clc-apps");
         Assert.Equal(Path.Combine(parent, "clc-configuration-worker") + Environment.NewLine,
             discovery.StandardOutput);
         Assert.Empty(discovery.StandardError);

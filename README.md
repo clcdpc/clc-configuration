@@ -40,17 +40,17 @@ Declare the canonical ID once in `Program.cs`. Use the repository name, normally
 
 | Startup argument | Default configuration file on a typical Windows host |
 | --- | --- |
-| `ClcApplication.Standard("clc-api")` | `C:\ProgramData\clc\clc-api\Config\application.json` |
-| `ClcApplication.Standard("ssrs-web")` | `C:\ProgramData\clc\ssrs-web\Config\application.json` |
-| `ClcApplication.Standard("carousels")` | `C:\ProgramData\clc\carousels\Config\application.json` |
+| `ClcApplication.Standard("clc-api")` | `C:\ProgramData\clc-apps\clc-api\Config\application.json` |
+| `ClcApplication.Standard("ssrs-web")` | `C:\ProgramData\clc-apps\ssrs-web\Config\application.json` |
+| `ClcApplication.Standard("carousels")` | `C:\ProgramData\clc-apps\carousels\Config\application.json` |
 | Legacy string `"clc-api"` | `C:\ProgramData\clc-api\Config\application.json` |
 | Legacy string `"clc-ssrs-web"` | `C:\ProgramData\clc-ssrs-web\Config\application.json` |
 
-Upgrading the package alone preserves the existing string layout. See [migration steps](#migrating-an-existing-application) before opting in.
+**Upgrade from 0.1.0-beta.8.** Standard callers change roots even with no source changes. Beta.8 uses `<CommonApplicationData>/clc/<effective segment>`. This candidate uses `<CommonApplicationData>/clc-apps/<effective segment>`. Legacy string overloads keep their flat layout. Follow the [migration steps](#migrating-an-existing-application) before upgrading a standard caller or opting into standard paths.
 
 ## Optional deployment-specific directory name
 
-Two deployments can run identical binaries in **Production** and use different operational settings. For example, an application that calls `AddClcConfiguration(ClcApplication.Standard("clc-api"))` ordinarily reads `C:\ProgramData\clc\clc-api\Config\application.json`. In the preview deployment only, place this in the regular `appsettings.json` beside the published application:
+Two deployments can run identical binaries in **Production** and use different operational settings. For example, an application that calls `AddClcConfiguration(ClcApplication.Standard("clc-api"))` ordinarily reads `C:\ProgramData\clc-apps\clc-api\Config\application.json`. In the preview deployment only, place this in the regular `appsettings.json` beside the published application:
 
 ```json
 {
@@ -60,9 +60,9 @@ Two deployments can run identical binaries in **Production** and use different o
 }
 ```
 
-Preview now reads `C:\ProgramData\clc\clc-api-preview\Config\application.json`. Startup, first-run bootstrap, and command-line discovery all read the nested property from the deployment-local `appsettings.json`. For framework-dependent and self-contained folder deployments, including IIS, this is the application base directory. For single-file deployments, place the file beside the deployed executable. With `IncludeAllContentForSelfExtract` enabled, .NET can use an extraction cache as its application base directory. The identity file is still read beside the executable, whether launched by absolute path, relative path, or filename through PATH. The working directory, host content root, environment-specific files, User Secrets, environment variables, command-line values, and previously registered providers cannot select the directory. The host keeps its original environment and content root.
+Preview now reads `C:\ProgramData\clc-apps\clc-api-preview\Config\application.json`. Startup, first-run bootstrap, and command-line discovery all read the nested property from the deployment-local `appsettings.json`. For framework-dependent and self-contained folder deployments, including IIS, this is the application base directory. For single-file deployments, place the file beside the deployed executable. With `IncludeAllContentForSelfExtract` enabled, .NET can use an extraction cache as its application base directory. The identity file is still read beside the executable, whether launched by absolute path, relative path, or filename through PATH. The working directory, host content root, environment-specific files, User Secrets, environment variables, command-line values, and previously registered providers cannot select the directory. The host keeps its original environment and content root.
 
-Only the final segment changes. The ID remains `clc-api` and the effective root stays under lowercase `clc`. A legacy call with the same override stays directly under CommonApplicationData. Legacy names and both layouts' overrides accept one portable Unicode directory name of at most 255 UTF-8 bytes. Absolute paths, separators, traversal, control characters, drive or stream syntax, unsafe trailing spaces or dots and Windows device names are rejected.
+Only the final segment changes. The ID remains `clc-api` and the effective root stays under lowercase `clc-apps`. A legacy call with the same override stays directly under CommonApplicationData. Legacy names and both layouts' overrides accept one portable Unicode directory name of at most 255 UTF-8 bytes. Absolute paths, separators, traversal, control characters, drive or stream syntax, unsafe trailing spaces or dots and Windows device names are rejected.
 
 An absent file, section, or property uses the code-defined default. A present file must be a readable JSON object. Ordinary JSON comments, trailing commas, and case-insensitive property names are supported. The same bounded JSON reader handles both files (4 MiB, maximum depth 32). The section must be an object and the property must be a portable directory name. Explicit nulls, empty or whitespace-only names, invalid names, and duplicate case-insensitive definitions of either the section or the property stop resolution. Values are validated as supplied.
 
@@ -113,11 +113,11 @@ The generic overloads preserve concrete web and worker return types without refe
 Windows and Linux use `Environment.SpecialFolder.CommonApplicationData`. Each layout selects exactly one file.
 
 ```text
-Standard   <CommonApplicationData>/clc/<effective segment>/Config/application.json
+Standard   <CommonApplicationData>/clc-apps/<effective segment>/Config/application.json
 Legacy     <CommonApplicationData>/<effective segment>/Config/application.json
 ```
 
-The shared parent is lowercase `clc`. Startup never probes a second layout, falls back to the default when an override is present, or merges configurations. Ordinary reads create nothing. A missing file reports `MissingFile` and the selected path.
+The shared parent is lowercase `clc-apps`. Startup never probes a second layout, falls back to the default when an override is present, or merges configurations. Ordinary reads create nothing. A missing file reports `MissingFile` and the selected path.
 
 Standard reads and bootstrap reject symbolic links, junctions, other reparse points and file/directory conflicts from the shared parent through `Config/application.json` as `UnreadableFile`. Operators must protect the common root, shared parent and application directories against unauthorized replacement during access. Path checks cannot prevent concurrent malicious renames. The package does not set ownership, change ACLs or provision Logs or Keys.
 
@@ -385,4 +385,4 @@ Published package versions are immutable. A duplicate-version conflict fails the
 3. Run the new binary with `--clc-appdata-directory` before startup. Provision the reported root and permissions. Securely copy the authoritative `Config/application.json`, preserve the complete key ring and its protection settings, and retain or archive logs according to policy. Keep the Data Protection application discriminator stable for existing protected data. Point application-owned key storage and logging at the effective paths.
 4. Verify file access under the service identity, configuration validation, key continuity and log destinations. Start the migrated version and confirm its registered paths match discovery.
 
-Clc.Deployment should mirror the lowercase parent, exact canonical ID, portable override segment and `Config`, `Logs`, `Keys` spelling. Preserve deployment stamps, rely on the target binary's discovery result for mixed-version fleets, and provision access separately.
+For managed IIS installations, coordinate the consumer upgrade with a published Clc.Deployment toolkit that independently resolves the same canonical root. Application overrides never redirect elevated toolkit operations. Provision any effective override separately. Keep compatible pins until cutover, including for existing nested installations that need a separate migration plan. Never rename or adopt an unrelated `CLC` directory. Use the target binary's discovery result for mixed-version fleets.

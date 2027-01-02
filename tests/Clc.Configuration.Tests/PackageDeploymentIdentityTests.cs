@@ -10,6 +10,7 @@ public sealed partial class PackageConsumerTests
     [InlineData("self-contained")]
     [InlineData("single-file")]
     [InlineData("self-extracting")]
+    [InlineData("self-extracting", true)]
     public async Task PublishedProcessesUseDeploymentLocalIdentity(string mode, bool standard = false)
     {
         using var temporary = new TemporaryDirectory();
@@ -88,9 +89,9 @@ public sealed partial class PackageConsumerTests
         var second = Path.Combine(root, "deployment-b");
         var cache = Path.Combine(root, "bundle-cache");
         var operationalRoot = Path.Combine(root, "appdata");
-        var storageParent = standard ? Path.Combine(operationalRoot, "clc") : operationalRoot;
+        var storageParent = standard ? Path.Combine(operationalRoot, "clc-apps") : operationalRoot;
         string ExpectedRoot(string name) => standard
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "clc", name)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "clc-apps", name)
             : ClcApplicationPaths.Resolve(name).ApplicationDataDirectory;
         var executableName = OperatingSystem.IsWindows() ? "Clc.Configuration.Tests.exe" : "Clc.Configuration.Tests";
         CopyTree(publish, first);
@@ -149,7 +150,7 @@ public sealed partial class PackageConsumerTests
                     ["--launch-with-parent-segment", pathWithParentSegment], packageCache,
                     environmentName: "DOTNET_BUNDLE_EXTRACT_BASE_DIR", environmentValue: cache,
                     appHostDotnetRoot: appHostDotnetRoot);
-                Assert.Equal(ClcApplicationPaths.Resolve(defaultName + "-b").ApplicationDataDirectory + Environment.NewLine,
+                Assert.Equal(ExpectedRoot(defaultName + "-b") + Environment.NewLine,
                     native.StandardOutput);
                 Assert.Empty(native.StandardError);
 
@@ -158,7 +159,7 @@ public sealed partial class PackageConsumerTests
                     ["--launch-with-custom-name", Path.Combine(second, executableName), extractedDll], packageCache,
                     environmentName: "DOTNET_BUNDLE_EXTRACT_BASE_DIR", environmentValue: cache,
                     appHostDotnetRoot: appHostDotnetRoot);
-                Assert.Equal(ClcApplicationPaths.Resolve(defaultName + "-b").ApplicationDataDirectory + Environment.NewLine,
+                Assert.Equal(ExpectedRoot(defaultName + "-b") + Environment.NewLine,
                     custom.StandardOutput);
                 Assert.Empty(custom.StandardError);
             }
