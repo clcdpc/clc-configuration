@@ -84,7 +84,7 @@ public sealed class ClcApplicationPaths
         }
 
         var root = Path.GetFullPath(programDataRoot);
-        var parent = application.HasValue ? Path.Combine(root, "clc") : root;
+        var parent = application.HasValue ? Path.Combine(root, "clc-apps") : root;
         return new ClcApplicationPaths(parent, applicationDirectoryName, application?.Id);
     }
 

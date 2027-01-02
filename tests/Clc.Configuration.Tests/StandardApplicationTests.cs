@@ -36,7 +36,7 @@ public sealed class StandardApplicationTests : IDisposable
     {
         var application = ClcApplication.Standard(id);
         var paths = ApplicationDirectoryResolver.Resolve(application, _root, CommonData);
-        var expected = Path.Combine(CommonData, "clc", id);
+        var expected = Path.Combine(CommonData, "clc-apps", id);
         Assert.Equal(id, application.Id);
         Assert.Equal(id, paths.ApplicationId);
         Assert.Equal(id, paths.ApplicationDirectoryName);
@@ -59,7 +59,7 @@ public sealed class StandardApplicationTests : IDisposable
     {
         var application = ClcApplication.Standard($"probe-{Guid.NewGuid():N}");
         var paths = ClcApplicationPaths.Resolve(application);
-        var expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "clc", application.Id);
+        var expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "clc-apps", application.Id);
         using var output = new StringWriter();
         using var error = new StringWriter();
         Assert.True(ClcConfigurationCommandLine.TryHandle(["--clc-appdata-directory"], application, out var code, output, error));
@@ -141,7 +141,7 @@ public sealed class StandardApplicationTests : IDisposable
         Write(original, """{"Value":"original","urls":""}""");
         Override("Preview_é");
         var preview = Resolve();
-        var expected = Path.Combine(CommonData, "clc", "Preview_é");
+        var expected = Path.Combine(CommonData, "clc-apps", "Preview_é");
         Assert.Equal(_application.Id, preview.ApplicationId);
         Assert.Equal(original.ApplicationDataDirectory, preview.CanonicalApplicationDataDirectory);
         Assert.Equal("Preview_é", preview.ApplicationDirectoryName);
@@ -188,6 +188,11 @@ public sealed class StandardApplicationTests : IDisposable
     [Fact]
     public void OnlyExplicitBootstrapSeedsTheSelectedLayoutAndNeverReplacesExistingData()
     {
+        // The former standard path can belong to another application.
+        var previous = Path.Combine(CommonData, "clc", _application.Id, "Config");
+        Directory.CreateDirectory(previous);
+        var formerFile = Path.Combine(previous, "application.json");
+        File.WriteAllText(formerFile, """{"Value":"unrelated"}""");
         var legacy = ClcApplicationPaths.Resolve(_application.Id, CommonData);
         Write(legacy, """{"Value":"legacy"}""");
         var paths = Resolve();
@@ -212,15 +217,16 @@ public sealed class StandardApplicationTests : IDisposable
         Assert.Equal("legacy", ClcConfigurationReader.Load(legacy)["Value"]);
         Assert.False(Path.Exists(paths.LogsDirectory));
         Assert.False(Path.Exists(paths.KeysDirectory));
+        Assert.Equal("""{"Value":"unrelated"}""", File.ReadAllText(formerFile));
         File.Delete(legacy.ConfigurationFilePath);
         Assert.Equal(ClcConfigurationErrorReason.MissingFile,
             Assert.Throws<ClcConfigurationException>(() => ClcConfigurationReader.Load(legacy)).Reason);
     }
 
     [Theory]
-    [InlineData("clc")]
-    [InlineData("clc/clc-api")]
-    [InlineData("clc/clc-api/Config")]
+    [InlineData("clc-apps")]
+    [InlineData("clc-apps/clc-api")]
+    [InlineData("clc-apps/clc-api/Config")]
     public void RedirectedDirectoryCannotSupplyOrReceiveConfiguration(string relative)
     {
         var paths = Resolve();
@@ -264,7 +270,7 @@ public sealed class StandardApplicationTests : IDisposable
     public void ConflictingSharedParentOrLinkedFileIsUnreadable()
     {
         var paths = Resolve();
-        var parent = Path.Combine(Directory.CreateDirectory(CommonData).FullName, "clc");
+        var parent = Path.Combine(Directory.CreateDirectory(CommonData).FullName, "clc-apps");
         File.WriteAllText(parent, "occupied");
         AssertBlocked(paths);
         Assert.Equal("occupied", File.ReadAllText(parent));

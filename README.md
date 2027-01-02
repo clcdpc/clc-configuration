@@ -40,17 +40,17 @@ Declare the canonical ID once in `Program.cs`. Use the repository name, normally
 
 | Startup argument | Default configuration file on a typical Windows host |
 | --- | --- |
-| `ClcApplication.Standard("clc-api")` | `C:\ProgramData\clc\clc-api\Config\application.json` |
-| `ClcApplication.Standard("ssrs-web")` | `C:\ProgramData\clc\ssrs-web\Config\application.json` |
-| `ClcApplication.Standard("carousels")` | `C:\ProgramData\clc\carousels\Config\application.json` |
+| `ClcApplication.Standard("clc-api")` | `C:\ProgramData\clc-apps\clc-api\Config\application.json` |
+| `ClcApplication.Standard("ssrs-web")` | `C:\ProgramData\clc-apps\ssrs-web\Config\application.json` |
+| `ClcApplication.Standard("carousels")` | `C:\ProgramData\clc-apps\carousels\Config\application.json` |
 | Legacy string `"clc-api"` | `C:\ProgramData\clc-api\Config\application.json` |
 | Legacy string `"clc-ssrs-web"` | `C:\ProgramData\clc-ssrs-web\Config\application.json` |
 
-Upgrading the package alone preserves the existing string layout. See [migration steps](#migrating-an-existing-application) before opting in.
+**Standard path change after 0.1.0-beta.8.** Standard callers now use `clc-apps`. Updating a standard caller changes its path even with the same application ID and override. Coordinate the package and toolkit cutover before restarting web apps or workers. Leave unrelated `CLC` directories alone. The string overload keeps the existing flat layout. See [migration steps](#migrating-an-existing-application) before opting in.
 
 ## Optional deployment-specific directory name
 
-Two deployments can run identical binaries in **Production** and use different operational settings. For example, an application that calls `AddClcConfiguration(ClcApplication.Standard("clc-api"))` ordinarily reads `C:\ProgramData\clc\clc-api\Config\application.json`. In the preview deployment only, place this in the regular `appsettings.json` beside the published application:
+Two deployments can run identical binaries in **Production** and use different operational settings. For example, an application that calls `AddClcConfiguration(ClcApplication.Standard("clc-api"))` ordinarily reads `C:\ProgramData\clc-apps\clc-api\Config\application.json`. In the preview deployment only, place this in the regular `appsettings.json` beside the published application:
 
 ```json
 {
@@ -60,9 +60,9 @@ Two deployments can run identical binaries in **Production** and use different o
 }
 ```
 
-Preview now reads `C:\ProgramData\clc\clc-api-preview\Config\application.json`. Startup, first-run bootstrap, and command-line discovery all read the nested property from the deployment-local `appsettings.json`. For framework-dependent and self-contained folder deployments, including IIS, this is the application base directory. For single-file deployments, place the file beside the deployed executable. With `IncludeAllContentForSelfExtract` enabled, .NET can use an extraction cache as its application base directory. The identity file is still read beside the executable, whether launched by absolute path, relative path, or filename through PATH. The working directory, host content root, environment-specific files, User Secrets, environment variables, command-line values, and previously registered providers cannot select the directory. The host keeps its original environment and content root.
+Preview now reads `C:\ProgramData\clc-apps\clc-api-preview\Config\application.json`. Startup, first-run bootstrap, and command-line discovery all read the nested property from the deployment-local `appsettings.json`. For framework-dependent and self-contained folder deployments, including IIS, this is the application base directory. For single-file deployments, place the file beside the deployed executable. With `IncludeAllContentForSelfExtract` enabled, .NET can use an extraction cache as its application base directory. The identity file is still read beside the executable, whether launched by absolute path, relative path, or filename through PATH. The working directory, host content root, environment-specific files, User Secrets, environment variables, command-line values, and previously registered providers cannot select the directory. The host keeps its original environment and content root.
 
-Only the final segment changes. The ID remains `clc-api` and the effective root stays under lowercase `clc`. A legacy call with the same override stays directly under CommonApplicationData. Legacy names and both layouts' overrides accept one portable Unicode directory name of at most 255 UTF-8 bytes. Absolute paths, separators, traversal, control characters, drive or stream syntax, unsafe trailing spaces or dots and Windows device names are rejected.
+Only the final segment changes. The ID remains `clc-api` and the effective root stays under lowercase `clc-apps`. A legacy call with the same override stays directly under CommonApplicationData. Legacy names and both layouts' overrides accept one portable Unicode directory name of at most 255 UTF-8 bytes. Absolute paths, separators, traversal, control characters, drive or stream syntax, unsafe trailing spaces or dots and Windows device names are rejected.
 
 An absent file, section, or property uses the code-defined default. A present file must be a readable JSON object. Ordinary JSON comments, trailing commas, and case-insensitive property names are supported. The same bounded JSON reader handles both files (4 MiB, maximum depth 32). The section must be an object and the property must be a portable directory name. Explicit nulls, empty or whitespace-only names, invalid names, and duplicate case-insensitive definitions of either the section or the property stop resolution. Values are validated as supplied.
 
@@ -113,11 +113,11 @@ The generic overloads preserve concrete web and worker return types without refe
 Windows and Linux use `Environment.SpecialFolder.CommonApplicationData`. Each layout selects exactly one file.
 
 ```text
-Standard   <CommonApplicationData>/clc/<effective segment>/Config/application.json
+Standard   <CommonApplicationData>/clc-apps/<effective segment>/Config/application.json
 Legacy     <CommonApplicationData>/<effective segment>/Config/application.json
 ```
 
-The shared parent is lowercase `clc`. Startup never probes a second layout, falls back to the default when an override is present, or merges configurations. Ordinary reads create nothing. A missing file reports `MissingFile` and the selected path.
+The shared parent is lowercase `clc-apps`. Startup never probes a second layout, falls back to the default when an override is present, or merges configurations. Ordinary reads create nothing. A missing file reports `MissingFile` and the selected path.
 
 Standard reads and bootstrap reject symbolic links, junctions, other reparse points and file/directory conflicts from the shared parent through `Config/application.json` as `UnreadableFile`. Operators must protect the common root, shared parent and application directories against unauthorized replacement during access. Path checks cannot prevent concurrent malicious renames. The package does not set ownership, change ACLs or provision Logs or Keys.
 
@@ -322,7 +322,7 @@ Only `false` disables the guard. It checks filenames in the standard SDK publish
 The deployment process must **preserve or stamp the deployment-local `appsettings.json` on every deployment**, before discovery, validation, or startup. Replacing the preview file with ordinary publish output can silently reselect the code-defined default. Clc.Configuration leaves stamping and preservation to deployment tooling.
 
 1. On a test machine, publish one command-capable application with a known default, such as `ClcApplication.Standard("clc-api")`. Copy the same output into two separate deployment directories. Set both hosts to Production.
-2. Leave the first deployment on its default. Stamp the preview deployment with the JSON above. From a third directory, run `dotnet "<absolute path to each application DLL>" --clc-appdata-directory` for each folder deployment, or pass the same flag directly to each single-file executable. Verify the reported paths end in `clc/clc-api` and `clc/clc-api-preview`.
+2. Leave the first deployment on its default. Stamp the preview deployment with the JSON above. From a third directory, run `dotnet "<absolute path to each application DLL>" --clc-appdata-directory` for each folder deployment, or pass the same flag directly to each single-file executable. Verify the reported paths end in `clc-apps/clc-api` and `clc-apps/clc-api-preview`.
 3. Under each reported directory, provision `Config/application.json` with its own harmless `DeploymentProbe` value and grant the runtime identity read access. Start each app and inspect `builder.Configuration["DeploymentProbe"]` and `builder.GetClcApplicationPaths().ApplicationDataDirectory` after initialization. Each value should identify its deployment and each path should match discovery.
 4. Redeploy the original output to both directories, preserving or reapplying the preview stamp. Repeat discovery and restart both applications. Verify the same paths and probe values.
 

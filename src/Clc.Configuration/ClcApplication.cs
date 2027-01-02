@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Clc.Configuration;
 
-/// <summary>A canonical application identity using the lowercase clc directory under CommonApplicationData.</summary>
+/// <summary>A canonical application identity using the lowercase clc-apps directory under CommonApplicationData.</summary>
 public readonly struct ClcApplication
 {
     private readonly string? _id;

@@ -88,9 +88,9 @@ public sealed partial class PackageConsumerTests
         var second = Path.Combine(root, "deployment-b");
         var cache = Path.Combine(root, "bundle-cache");
         var operationalRoot = Path.Combine(root, "appdata");
-        var storageParent = standard ? Path.Combine(operationalRoot, "clc") : operationalRoot;
+        var storageParent = standard ? Path.Combine(operationalRoot, "clc-apps") : operationalRoot;
         string ExpectedRoot(string name) => standard
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "clc", name)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "clc-apps", name)
             : ClcApplicationPaths.Resolve(name).ApplicationDataDirectory;
         var executableName = OperatingSystem.IsWindows() ? "Clc.Configuration.Tests.exe" : "Clc.Configuration.Tests";
         CopyTree(publish, first);
