@@ -30,13 +30,17 @@ public sealed class StandardApplicationTests : IDisposable
     [InlineData("api")]
     [InlineData("ssrs-web")]
     [InlineData("carousels")]
+    [InlineData("link-shortener")]
+    [InlineData("sms-renewal")]
+    [InlineData("overdrive-weeder")]
+    [InlineData("patron-registration")]
     [InlineData("1")]
     [InlineData("kanbanize-jitbit-connector")]
     public void StandardIdIsUsedVerbatimAndLegacyNameRetainsItsOwnRoot(string id)
     {
         var application = ClcApplication.Standard(id);
         var paths = ApplicationDirectoryResolver.Resolve(application, _root, CommonData);
-        var expected = Path.Combine(CommonData, "clc", id);
+        var expected = Path.Combine(CommonData, "clc-apps", id);
         Assert.Equal(id, application.Id);
         Assert.Equal(id, paths.ApplicationId);
         Assert.Equal(id, paths.ApplicationDirectoryName);
@@ -59,7 +63,7 @@ public sealed class StandardApplicationTests : IDisposable
     {
         var application = ClcApplication.Standard($"probe-{Guid.NewGuid():N}");
         var paths = ClcApplicationPaths.Resolve(application);
-        var expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "clc", application.Id);
+        var expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "clc-apps", application.Id);
         using var output = new StringWriter();
         using var error = new StringWriter();
         Assert.True(ClcConfigurationCommandLine.TryHandle(["--clc-appdata-directory"], application, out var code, output, error));
@@ -141,7 +145,7 @@ public sealed class StandardApplicationTests : IDisposable
         Write(original, """{"Value":"original","urls":""}""");
         Override("Preview_é");
         var preview = Resolve();
-        var expected = Path.Combine(CommonData, "clc", "Preview_é");
+        var expected = Path.Combine(CommonData, "clc-apps", "Preview_é");
         Assert.Equal(_application.Id, preview.ApplicationId);
         Assert.Equal(original.ApplicationDataDirectory, preview.CanonicalApplicationDataDirectory);
         Assert.Equal("Preview_é", preview.ApplicationDirectoryName);
@@ -190,6 +194,9 @@ public sealed class StandardApplicationTests : IDisposable
     {
         var legacy = ClcApplicationPaths.Resolve(_application.Id, CommonData);
         Write(legacy, """{"Value":"legacy"}""");
+        var previous = ClcApplicationPaths.Resolve(_application.Id, Path.Combine(CommonData, "clc"));
+        Write(previous, """{"Value":"previous"}""");
+        var previousBytes = File.ReadAllBytes(previous.ConfigurationFilePath);
         var paths = Resolve();
         var missing = Assert.Throws<ClcConfigurationException>(() => ClcConfigurationReader.Load(paths));
         Assert.Equal(ClcConfigurationErrorReason.MissingFile, missing.Reason);
@@ -212,15 +219,16 @@ public sealed class StandardApplicationTests : IDisposable
         Assert.Equal("legacy", ClcConfigurationReader.Load(legacy)["Value"]);
         Assert.False(Path.Exists(paths.LogsDirectory));
         Assert.False(Path.Exists(paths.KeysDirectory));
+        Assert.Equal(previousBytes, File.ReadAllBytes(previous.ConfigurationFilePath));
         File.Delete(legacy.ConfigurationFilePath);
         Assert.Equal(ClcConfigurationErrorReason.MissingFile,
             Assert.Throws<ClcConfigurationException>(() => ClcConfigurationReader.Load(legacy)).Reason);
     }
 
     [Theory]
-    [InlineData("clc")]
-    [InlineData("clc/clc-api")]
-    [InlineData("clc/clc-api/Config")]
+    [InlineData("clc-apps")]
+    [InlineData("clc-apps/clc-api")]
+    [InlineData("clc-apps/clc-api/Config")]
     public void RedirectedDirectoryCannotSupplyOrReceiveConfiguration(string relative)
     {
         var paths = Resolve();
@@ -264,7 +272,7 @@ public sealed class StandardApplicationTests : IDisposable
     public void ConflictingSharedParentOrLinkedFileIsUnreadable()
     {
         var paths = Resolve();
-        var parent = Path.Combine(Directory.CreateDirectory(CommonData).FullName, "clc");
+        var parent = Path.Combine(Directory.CreateDirectory(CommonData).FullName, "clc-apps");
         File.WriteAllText(parent, "occupied");
         AssertBlocked(paths);
         Assert.Equal("occupied", File.ReadAllText(parent));
